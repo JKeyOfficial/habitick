@@ -553,29 +553,17 @@
   border: 1px solid var(--ht-border-subtle);
 }
 
-/* Tag Scroll Container & Fade Gradient Indicator */
+/* Tag Filter Container */
 .ht-tag-scroll-wrapper {
   position: relative;
   width: 100%;
-  overflow: hidden;
-  mask-image: linear-gradient(to right, black 0%, black calc(100% - 24px), transparent 100%);
-  -webkit-mask-image: linear-gradient(to right, black 0%, black calc(100% - 24px), transparent 100%);
 }
 
 .ht-tag-scroll-list {
   display: flex;
-  gap: 5px;
-  overflow-x: auto;
-  scrollbar-width: none;
-  -ms-overflow-style: none;
-  padding: 2px 2px 2px 0;
-  -webkit-overflow-scrolling: touch;
-}
-
-.ht-tag-scroll-list::-webkit-scrollbar {
-  display: none;
-  width: 0;
-  height: 0;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 2px 0;
 }
 
 /* Tag Pill */

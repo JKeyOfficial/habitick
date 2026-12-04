@@ -40,6 +40,10 @@ export function FileManagerModal({
   const [newFolderName, setNewFolderName] = useState('');
   const [newFolderEmoji, setNewFolderEmoji] = useState('📁');
   const [movingDocId, setMovingDocId] = useState(null);
+  const [draggedDocId, setDraggedDocId] = useState(null);
+  const [dragOverFolderId, setDragOverFolderId] = useState(null);
+  const [isSelecting, setIsSelecting] = useState(false);
+  const [selectedDocIds, setSelectedDocIds] = useState([]);
 
   const searchInputRef = useRef(null);
 
@@ -147,6 +151,22 @@ export function FileManagerModal({
     setMovingDocId(null);
   };
 
+  // Bulk move selected documents to folder
+  const handleBulkMove = (targetFolder) => {
+    if (!onUpdateDoc || selectedDocIds.length === 0) return;
+    selectedDocIds.forEach(id => onUpdateDoc(id, { tag: targetFolder }));
+    setSelectedDocIds([]);
+    setIsSelecting(false);
+  };
+
+  const toggleSelectDoc = (docId) => {
+    setSelectedDocIds(prev =>
+      prev.includes(docId) ? prev.filter(id => id !== docId) : [...prev, docId]
+    );
+  };
+
+  const userFolders = useMemo(() => folders.filter(f => !f.isSystem), [folders]);
+
   if (!isOpen) return null;
 
   const currentFolderObj = folders.find(f => f.id === selectedFolder) || { name: selectedFolder, emoji: '📁' };
@@ -214,6 +234,45 @@ export function FileManagerModal({
         .finder-sidebar-item.active {
           background: #2563eb;
           color: #ffffff;
+        }
+
+        .finder-sidebar-item.drop-target {
+          background: rgba(37, 99, 235, 0.18);
+          border-color: #3b82f6;
+          color: #ffffff;
+          box-shadow: 0 0 0 1px rgba(59, 130, 246, 0.35);
+        }
+
+        .finder-folder-pill {
+          appearance: none;
+          -webkit-appearance: none;
+          padding: 2px 18px 2px 7px;
+          border-radius: 5px;
+          border: 1px solid var(--ht-border-subtle);
+          background: var(--ht-bg-card-subtle);
+          color: var(--ht-text-secondary);
+          font-weight: 600;
+          font-size: 10.5px;
+          font-family: inherit;
+          cursor: pointer;
+          outline: none;
+          max-width: 125px;
+          text-overflow: ellipsis;
+          transition: border-color 0.15s ease, background 0.15s ease, color 0.15s ease;
+          background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='10' viewBox='0 0 24 24' fill='none' stroke='%239ca3af' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'%3E%3C/polyline%3E%3C/svg%3E");
+          background-repeat: no-repeat;
+          background-position: right 5px center;
+        }
+
+        .finder-folder-pill:hover {
+          border-color: rgba(59, 130, 246, 0.5);
+          background-color: rgba(37, 99, 235, 0.12);
+          color: var(--ht-text-primary);
+        }
+
+        .finder-doc-card.dragging {
+          opacity: 0.5;
+          transform: scale(0.98);
         }
 
         .finder-count-badge {
@@ -290,7 +349,7 @@ export function FileManagerModal({
         }
       `}</style>
 
-      <div className="finder-window">
+      <div className="finder-window" onClick={() => movingDocId && setMovingDocId(null)}>
         {/* macOS Titlebar */}
         <div 
           style={{
@@ -498,8 +557,25 @@ export function FileManagerModal({
                 <span className="finder-count-badge">{folderCounts.all || 0}</span>
               </div>
               <div
-                className={`finder-sidebar-item ${selectedFolder === 'pinned' ? 'active' : ''}`}
+                className={`finder-sidebar-item ${selectedFolder === 'pinned' ? 'active' : ''} ${dragOverFolderId === 'pinned' ? 'drop-target' : ''}`}
                 onClick={() => setSelectedFolder('pinned')}
+                onDragOver={e => {
+                  e.preventDefault();
+                  e.dataTransfer.dropEffect = 'move';
+                  if (dragOverFolderId !== 'pinned') setDragOverFolderId('pinned');
+                }}
+                onDragLeave={() => {
+                  if (dragOverFolderId === 'pinned') setDragOverFolderId(null);
+                }}
+                onDrop={e => {
+                  e.preventDefault();
+                  const docId = e.dataTransfer.getData('text/plain') || draggedDocId;
+                  if (docId && onUpdateDoc) {
+                    onUpdateDoc(docId, { is_pinned: true });
+                  }
+                  setDragOverFolderId(null);
+                  setDraggedDocId(null);
+                }}
               >
                 <span style={{ display: 'flex', alignItems: 'center', gap: '8px', minWidth: 0, flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                   <span>📌</span>
@@ -576,14 +652,30 @@ export function FileManagerModal({
 
             {/* Folders List */}
             <div style={{ display: 'flex', flexDirection: 'column', gap: '3px', overflowY: 'auto' }}>
-              {folders.filter(f => !f.isSystem).map(f => {
+              {userFolders.map(f => {
                 const isSel = selectedFolder.toLowerCase() === f.id.toLowerCase();
+                const isDropTarget = dragOverFolderId === f.id;
                 const count = folderCounts[f.id] || 0;
                 return (
                   <div
                     key={f.id}
-                    className={`finder-sidebar-item ${isSel ? 'active' : ''}`}
+                    className={`finder-sidebar-item ${isSel ? 'active' : ''} ${isDropTarget ? 'drop-target' : ''}`}
                     onClick={() => setSelectedFolder(f.id)}
+                    onDragOver={e => {
+                      e.preventDefault();
+                      e.dataTransfer.dropEffect = 'move';
+                      if (dragOverFolderId !== f.id) setDragOverFolderId(f.id);
+                    }}
+                    onDragLeave={() => {
+                      if (dragOverFolderId === f.id) setDragOverFolderId(null);
+                    }}
+                    onDrop={e => {
+                      e.preventDefault();
+                      const docId = e.dataTransfer.getData('text/plain') || draggedDocId;
+                      if (docId) handleMoveDoc(docId, f.id);
+                      setDragOverFolderId(null);
+                      setDraggedDocId(null);
+                    }}
                   >
                     <span style={{ display: 'flex', alignItems: 'center', gap: '8px', minWidth: 0, flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                       <span style={{ flexShrink: 0 }}>{f.emoji || '📁'}</span>
@@ -619,8 +711,28 @@ export function FileManagerModal({
                 </span>
               </div>
 
-              {/* Sort By Dropdown */}
+              {/* Select & Sort By Controls */}
               <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                {filteredDocs.length > 0 && (
+                  <button
+                    onClick={() => {
+                      setIsSelecting(prev => !prev);
+                      setSelectedDocIds([]);
+                    }}
+                    style={{
+                      padding: '4px 10px',
+                      borderRadius: '6px',
+                      border: `1px solid ${isSelecting ? '#2563eb' : 'var(--ht-border-card)'}`,
+                      background: isSelecting ? 'rgba(37, 99, 235, 0.15)' : 'var(--ht-bg-card)',
+                      color: isSelecting ? '#60a5fa' : 'var(--ht-text-secondary)',
+                      fontSize: '11.5px',
+                      fontWeight: 600,
+                      cursor: 'pointer'
+                    }}
+                  >
+                    {isSelecting ? 'Done' : 'Select'}
+                  </button>
+                )}
                 <span style={{ fontSize: '11px', color: 'var(--ht-text-muted)' }}>Sort by:</span>
                 <select
                   value={sortBy}
@@ -643,6 +755,78 @@ export function FileManagerModal({
                 </select>
               </div>
             </div>
+
+            {/* Bulk Move Bar (when Select mode is active) */}
+            {isSelecting && (
+              <div style={{
+                padding: '8px 20px',
+                background: 'rgba(37, 99, 235, 0.08)',
+                borderBottom: '1px solid rgba(37, 99, 235, 0.22)',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: '10px',
+                flexWrap: 'wrap',
+                flexShrink: 0
+              }}>
+                <span style={{ fontSize: '12px', fontWeight: 600, color: 'var(--ht-text-primary)' }}>
+                  {selectedDocIds.length === 0
+                    ? 'Click notes to select them'
+                    : `${selectedDocIds.length} ${selectedDocIds.length === 1 ? 'note' : 'notes'} selected`}
+                </span>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                  {selectedDocIds.length > 0 && (
+                    <select
+                      defaultValue=""
+                      onChange={e => {
+                        if (e.target.value) handleBulkMove(e.target.value);
+                      }}
+                      style={{
+                        padding: '4px 10px',
+                        borderRadius: '7px',
+                        border: '1px solid #2563eb',
+                        background: '#2563eb',
+                        color: '#fff',
+                        fontSize: '11.5px',
+                        fontWeight: 600,
+                        cursor: 'pointer',
+                        outline: 'none'
+                      }}
+                    >
+                      <option value="" disabled style={{ background: 'var(--ht-bg-sidebar)', color: 'var(--ht-text-primary)' }}>
+                        Move selected to folder...
+                      </option>
+                      {userFolders.map(f => (
+                        <option key={f.id} value={f.id} style={{ background: 'var(--ht-bg-sidebar)', color: 'var(--ht-text-primary)' }}>
+                          {f.emoji || '📁'} {f.name}
+                        </option>
+                      ))}
+                    </select>
+                  )}
+                  <button
+                    onClick={() => {
+                      if (selectedDocIds.length === filteredDocs.length) {
+                        setSelectedDocIds([]);
+                      } else {
+                        setSelectedDocIds(filteredDocs.map(d => d.id));
+                      }
+                    }}
+                    style={{
+                      padding: '4px 9px',
+                      borderRadius: '6px',
+                      border: '1px solid var(--ht-border-card)',
+                      background: 'var(--ht-bg-card)',
+                      color: 'var(--ht-text-secondary)',
+                      fontSize: '11px',
+                      fontWeight: 600,
+                      cursor: 'pointer'
+                    }}
+                  >
+                    {selectedDocIds.length === filteredDocs.length ? 'Deselect All' : 'Select All'}
+                  </button>
+                </div>
+              </div>
+            )}
 
             {/* Documents Container */}
             <div style={{ flex: 1, overflowY: 'auto', padding: '16px 20px' }}>
@@ -685,30 +869,65 @@ export function FileManagerModal({
                       .trim()
                       .slice(0, 80);
 
+                    const isChecked = selectedDocIds.includes(doc.id);
+                    const isDragging = draggedDocId === doc.id;
+
                     return (
                       <div
                         key={doc.id}
-                        className={`finder-doc-card ${isSelected ? 'active' : ''}`}
+                        draggable={!isSelecting}
+                        onDragStart={e => {
+                          setDraggedDocId(doc.id);
+                          e.dataTransfer.setData('text/plain', doc.id);
+                          e.dataTransfer.effectAllowed = 'move';
+                        }}
+                        onDragEnd={() => {
+                          setDraggedDocId(null);
+                          setDragOverFolderId(null);
+                        }}
+                        className={`finder-doc-card ${isSelected || isChecked ? 'active' : ''} ${isDragging ? 'dragging' : ''}`}
                         onClick={() => {
-                          onSelectDoc(doc.id);
-                          onClose();
+                          if (isSelecting) {
+                            toggleSelectDoc(doc.id);
+                          } else {
+                            onSelectDoc(doc.id);
+                            onClose();
+                          }
                         }}
                       >
                         {/* Header: Doc Icon & Options */}
                         <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', marginBottom: '8px' }}>
-                          <div style={{
-                            width: '32px',
-                            height: '38px',
-                            borderRadius: '5px',
-                            background: 'rgba(37, 99, 235, 0.12)',
-                            border: '1px solid rgba(37, 99, 235, 0.25)',
-                            display: 'flex',
-                            alignItems: 'center',
-                            justifyContent: 'center',
-                            fontSize: '16px'
-                          }}>
-                            📄
-                          </div>
+                          {isSelecting ? (
+                            <div style={{
+                              width: '22px',
+                              height: '22px',
+                              borderRadius: '6px',
+                              border: `1.5px solid ${isChecked ? '#2563eb' : 'var(--ht-border-card)'}`,
+                              background: isChecked ? '#2563eb' : 'var(--ht-bg-card-subtle)',
+                              color: '#fff',
+                              display: 'flex',
+                              alignItems: 'center',
+                              justifyContent: 'center',
+                              fontSize: '12px',
+                              fontWeight: 700
+                            }}>
+                              {isChecked ? '✓' : ''}
+                            </div>
+                          ) : (
+                            <div style={{
+                              width: '32px',
+                              height: '38px',
+                              borderRadius: '5px',
+                              background: 'rgba(37, 99, 235, 0.12)',
+                              border: '1px solid rgba(37, 99, 235, 0.25)',
+                              display: 'flex',
+                              alignItems: 'center',
+                              justifyContent: 'center',
+                              fontSize: '16px'
+                            }}>
+                              📄
+                            </div>
+                          )}
 
                           <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
                             {doc.is_pinned && <span style={{ fontSize: '11px' }} title="Pinned">📌</span>}
@@ -864,19 +1083,26 @@ export function FileManagerModal({
                           {snippet || 'Empty document...'}
                         </p>
 
-                        {/* Footer Metadata: Tag pill + Words + Date */}
-                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: '11px', color: 'var(--ht-text-muted)', marginTop: 'auto', paddingTop: '8px', borderTop: '1px solid var(--ht-border-subtle)' }}>
-                          <span style={{
-                            padding: '1px 6px',
-                            borderRadius: '4px',
-                            background: 'var(--ht-bg-card-subtle)',
-                            color: 'var(--ht-text-secondary)',
-                            fontWeight: 600,
-                            fontSize: '10px'
-                          }}>
-                            {doc.tag || 'General'}
-                          </span>
-                          <span>{doc.word_count || 0}w • {dateFormatted}</span>
+                        {/* Footer Metadata: 1-Click Folder Pill + Words + Date */}
+                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: '11px', color: 'var(--ht-text-muted)', marginTop: 'auto', paddingTop: '8px', borderTop: '1px solid var(--ht-border-subtle)', gap: '6px' }}>
+                          <select
+                            className="finder-folder-pill"
+                            value={userFolders.find(f => f.id.toLowerCase() === (doc.tag || 'General').toLowerCase())?.id || (doc.tag || 'General')}
+                            title="Change folder"
+                            onClick={e => e.stopPropagation()}
+                            onMouseDown={e => e.stopPropagation()}
+                            onChange={e => {
+                              e.stopPropagation();
+                              handleMoveDoc(doc.id, e.target.value);
+                            }}
+                          >
+                            {userFolders.map(f => (
+                              <option key={f.id} value={f.id} style={{ background: 'var(--ht-bg-sidebar)', color: 'var(--ht-text-primary)' }}>
+                                {f.name}
+                              </option>
+                            ))}
+                          </select>
+                          <span style={{ whiteSpace: 'nowrap' }}>{doc.word_count || 0}w • {dateFormatted}</span>
                         </div>
                       </div>
                     );
@@ -914,24 +1140,67 @@ export function FileManagerModal({
                       year: 'numeric'
                     });
 
+                    const isChecked = selectedDocIds.includes(doc.id);
+
                     return (
                       <div
                         key={doc.id}
-                        className={`finder-table-row ${isSelected ? 'active' : ''}`}
+                        draggable={!isSelecting}
+                        onDragStart={e => {
+                          setDraggedDocId(doc.id);
+                          e.dataTransfer.setData('text/plain', doc.id);
+                          e.dataTransfer.effectAllowed = 'move';
+                        }}
+                        onDragEnd={() => {
+                          setDraggedDocId(null);
+                          setDragOverFolderId(null);
+                        }}
+                        className={`finder-table-row ${isSelected || isChecked ? 'active' : ''}`}
                         onClick={() => {
-                          onSelectDoc(doc.id);
-                          onClose();
+                          if (isSelecting) {
+                            toggleSelectDoc(doc.id);
+                          } else {
+                            onSelectDoc(doc.id);
+                            onClose();
+                          }
                         }}
                       >
                         <span style={{ display: 'flex', alignItems: 'center', gap: '8px', fontWeight: 600, color: 'var(--ht-text-primary)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                          <span>📄</span>
+                          {isSelecting ? (
+                            <span style={{
+                              width: '16px',
+                              height: '16px',
+                              borderRadius: '4px',
+                              border: `1.5px solid ${isChecked ? '#2563eb' : 'var(--ht-border-card)'}`,
+                              background: isChecked ? '#2563eb' : 'transparent',
+                              color: '#fff',
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              justifyContent: 'center',
+                              fontSize: '10px',
+                              flexShrink: 0
+                            }}>
+                              {isChecked ? '✓' : ''}
+                            </span>
+                          ) : (
+                            <span>📄</span>
+                          )}
                           {doc.is_pinned && <span style={{ fontSize: '10px' }}>📌</span>}
                           {doc.title || 'Untitled Note'}
                         </span>
-                        <span>
-                          <span style={{ padding: '2px 7px', borderRadius: '4px', background: 'var(--ht-bg-card-subtle)', color: 'var(--ht-text-secondary)', fontSize: '11px', fontWeight: 600 }}>
-                            {doc.tag || 'General'}
-                          </span>
+                        <span onClick={e => e.stopPropagation()} onMouseDown={e => e.stopPropagation()}>
+                          <select
+                            className="finder-folder-pill"
+                            value={userFolders.find(f => f.id.toLowerCase() === (doc.tag || 'General').toLowerCase())?.id || (doc.tag || 'General')}
+                            title="Change folder"
+                            onChange={e => handleMoveDoc(doc.id, e.target.value)}
+                          >
+                            {userFolders.map(f => (
+                              <option key={f.id} value={f.id} style={{ background: 'var(--ht-bg-sidebar)', color: 'var(--ht-text-primary)' }}>
+                                {f.name}
+                              </option>
+                            ))}
+                          </select>
                         </span>
                         <span style={{ color: 'var(--ht-text-muted)' }}>{doc.word_count || 0}</span>
                         <span style={{ color: 'var(--ht-text-muted)' }}>{dateFormatted}</span>
@@ -973,7 +1242,11 @@ export function FileManagerModal({
                 flexShrink: 0
               }}
             >
-              <span>{filteredDocs.length} {filteredDocs.length === 1 ? 'item' : 'items'} • {filteredDocs.reduce((acc, d) => acc + (d.word_count || 0), 0)} total words</span>
+              <span>
+                {draggedDocId
+                  ? 'Drop onto any folder in the left sidebar to move'
+                  : `${filteredDocs.length} ${filteredDocs.length === 1 ? 'item' : 'items'} • ${filteredDocs.reduce((acc, d) => acc + (d.word_count || 0), 0)} total words`}
+              </span>
               <span>HabiTick Cloud › Docs › {currentFolderObj.name}</span>
             </div>
           </main>

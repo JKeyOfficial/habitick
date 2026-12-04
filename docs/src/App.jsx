@@ -871,20 +871,23 @@ export default function App() {
     setCurrentDocId(id);
   };
 
+  const buildUpdatedDoc = (doc, updates) => {
+    const newContent = updates.content !== undefined ? updates.content : doc.content;
+    const cleanText = (newContent || '').replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
+    const wordCount = cleanText ? cleanText.split(/\s+/).filter(Boolean).length : 0;
+    const isContentModified = updates.content !== undefined;
+    return {
+      ...doc,
+      ...updates,
+      word_count: wordCount,
+      updated_at: isContentModified ? new Date().toISOString() : (doc.updated_at || doc.created_at || new Date().toISOString())
+    };
+  };
+
   // Update current document with instant 0ms local save and debounced single-doc sync
   const handleUpdateCurrentDoc = (updates) => {
     if (!currentDoc) return;
-    const now = new Date().toISOString();
-    const newContent = updates.content !== undefined ? updates.content : currentDoc.content;
-    const cleanText = (newContent || '').replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
-    const wordCount = cleanText ? cleanText.split(/\s+/).filter(Boolean).length : 0;
-
-    const updatedDoc = {
-      ...currentDoc,
-      ...updates,
-      word_count: wordCount,
-      updated_at: now
-    };
+    const updatedDoc = buildUpdatedDoc(currentDoc, updates);
 
     // Keep ref for immediate flush on blur/unload
     pendingDocRef.current = updatedDoc;
@@ -920,6 +923,14 @@ export default function App() {
   const handleCreateNote = (template = null, targetTag = null) => {
     flushPendingPush();
 
+    const placeholderDoc = docs.find(
+      d => (d.id === WELCOME_DOC_ID || d.id === 'welcome-doc') && d.title === 'Welcome to HabiTick Docs'
+    );
+    if (placeholderDoc && pendingDocRef.current?.id === placeholderDoc.id) {
+      if (syncTimeoutRef.current) clearTimeout(syncTimeoutRef.current);
+      pendingDocRef.current = null;
+    }
+
     const tagToUse = targetTag || (template ? template.tag : (selectedTag !== 'All' ? selectedTag : 'General'));
 
     const newDoc = {
@@ -936,12 +947,21 @@ export default function App() {
     };
 
     setDocs(prev => {
-      const next = [newDoc, ...prev];
+      const filtered = placeholderDoc ? prev.filter(d => d.id !== placeholderDoc.id) : prev;
+      const next = [newDoc, ...filtered];
       saveLocalDocs(next);
       return next;
     });
     setCurrentDocId(newDoc.id);
     queueSync(newDoc, 'upsert');
+
+    if (placeholderDoc && session?.user?.id) {
+      if (navigator.onLine) {
+        deleteDocFromSupabase(placeholderDoc.id, session.user.id);
+      } else {
+        queueSync(placeholderDoc, 'delete');
+      }
+    }
 
     if (!session?.user?.id) {
       setSyncStatus('guest');
@@ -963,16 +983,7 @@ export default function App() {
     setDocs(prev => {
       const next = prev.map(d => {
         if (d.id !== id) return d;
-        const now = new Date().toISOString();
-        const newContent = updates.content !== undefined ? updates.content : d.content;
-        const cleanText = (newContent || '').replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
-        const wordCount = cleanText ? cleanText.split(/\s+/).filter(Boolean).length : 0;
-        const updated = {
-          ...d,
-          ...updates,
-          word_count: wordCount,
-          updated_at: now
-        };
+        const updated = buildUpdatedDoc(d, updates);
         if (pendingDocRef.current?.id === id) {
           pendingDocRef.current = updated;
         }
@@ -1508,17 +1519,12 @@ export default function App() {
             </div>
           </div>
 
-          {/* Tag Filter Pills with Right Fade Mask & Smooth Wheel Scroll */}
+          {/* Tag Filter Pills */}
           <div className="ht-stagger-item ht-stagger-3" style={{ padding: '2px 14px 10px' }}>
             <div className="ht-tag-scroll-wrapper">
-              <div 
+              <div
                 ref={tagScrollRef}
                 className="ht-tag-scroll-list"
-                onWheel={(e) => {
-                  if (e.deltaY !== 0) {
-                    e.currentTarget.scrollLeft += e.deltaY;
-                  }
-                }}
               >
                 {DEFAULT_TAGS.map(tag => {
                   const isActive = selectedTag === tag;

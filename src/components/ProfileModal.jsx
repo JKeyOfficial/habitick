@@ -1197,57 +1197,109 @@ export function ProfileModal({
                   <p style={{ fontSize: "13px", color: "var(--ht-text-secondary)", lineHeight: 1.5, margin: "0 0 16px" }}>
                     Choose your preferred appearance. Your theme syncs seamlessly across all your devices and companions.
                   </p>
-                  <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "12px" }}>
-                    <button
-                      onClick={() => onUpdateTheme && onUpdateTheme("dark")}
-                      style={{
-                        padding: "16px",
-                        borderRadius: "12px",
-                        border: "1.5px solid",
-                        borderColor: theme === "dark" ? "var(--ht-accent)" : "var(--ht-border-card)",
-                        background: theme === "dark" ? "rgba(37, 99, 235, 0.12)" : "var(--ht-bg-card)",
-                        color: theme === "dark" ? "var(--ht-text-primary)" : "var(--ht-text-secondary)",
-                        cursor: "pointer",
-                        textAlign: "left",
-                        fontFamily: "inherit",
-                        transition: "all 0.15s ease",
-                        display: "flex",
-                        flexDirection: "column",
-                        gap: "6px"
-                      }}
-                    >
-                      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
-                        <span style={{ fontSize: "20px" }}>🌙</span>
-                        {theme === "dark" && <span style={{ color: "var(--ht-accent)", fontSize: "12px", fontWeight: 700 }}>✓ Selected</span>}
-                      </div>
-                      <div style={{ fontWeight: 700, fontSize: "14px" }}>Dark Mode</div>
-                      <div style={{ fontSize: "12px", color: "var(--ht-text-muted)" }}>Deep obsidian, easy on the eyes</div>
-                    </button>
-                    <button
-                      onClick={() => onUpdateTheme && onUpdateTheme("light")}
-                      style={{
-                        padding: "16px",
-                        borderRadius: "12px",
-                        border: "1.5px solid",
-                        borderColor: theme === "light" ? "var(--ht-accent)" : "var(--ht-border-card)",
-                        background: theme === "light" ? "rgba(37, 99, 235, 0.12)" : "var(--ht-bg-card)",
-                        color: theme === "light" ? "var(--ht-text-primary)" : "var(--ht-text-secondary)",
-                        cursor: "pointer",
-                        textAlign: "left",
-                        fontFamily: "inherit",
-                        transition: "all 0.15s ease",
-                        display: "flex",
-                        flexDirection: "column",
-                        gap: "6px"
-                      }}
-                    >
-                      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
-                        <span style={{ fontSize: "20px" }}>☀️</span>
-                        {theme === "light" && <span style={{ color: "var(--ht-accent)", fontSize: "12px", fontWeight: 700 }}>✓ Selected</span>}
-                      </div>
-                      <div style={{ fontWeight: 700, fontSize: "14px" }}>Light Mode</div>
-                      <div style={{ fontSize: "12px", color: "var(--ht-text-muted)" }}>Clean ivory & slate, high daytime contrast</div>
-                    </button>
+                  <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(200px, 1fr))", gap: "12px" }}>
+                    {[
+                      {
+                        id: "dark",
+                        title: "Dark Mode",
+                        desc: "Deep obsidian, easy on the eyes",
+                        iconColor: "#818cf8",
+                        iconBg: "rgba(99, 102, 241, 0.14)",
+                        iconBorder: "rgba(99, 102, 241, 0.28)",
+                        icon: (
+                          <svg width="16" height="16" viewBox="0 0 24 24" fill="rgba(129, 140, 248, 0.2)" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                            <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" />
+                          </svg>
+                        )
+                      },
+                      {
+                        id: "light",
+                        title: "Light Mode",
+                        desc: "Clean ivory & slate, high daytime contrast",
+                        iconColor: "#f59e0b",
+                        iconBg: "rgba(245, 158, 11, 0.12)",
+                        iconBorder: "rgba(245, 158, 11, 0.26)",
+                        icon: (
+                          <svg width="16" height="16" viewBox="0 0 24 24" fill="rgba(245, 158, 11, 0.2)" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                            <circle cx="12" cy="12" r="4" />
+                            <path d="M12 2v2" />
+                            <path d="M12 20v2" />
+                            <path d="m4.93 4.93 1.41 1.41" />
+                            <path d="m17.66 17.66 1.41 1.41" />
+                            <path d="M2 12h2" />
+                            <path d="M20 12h2" />
+                            <path d="m6.34 17.66-1.41 1.41" />
+                            <path d="m19.07 4.93-1.41 1.41" />
+                          </svg>
+                        )
+                      }
+                    ].map((opt) => {
+                      const active = theme === opt.id;
+                      return (
+                        <button
+                          key={opt.id}
+                          onClick={() => onUpdateTheme && onUpdateTheme(opt.id)}
+                          style={{
+                            padding: "16px",
+                            borderRadius: "12px",
+                            border: "1.5px solid",
+                            borderColor: active ? "var(--ht-accent)" : "var(--ht-border-card)",
+                            background: active ? "rgba(37, 99, 235, 0.12)" : "var(--ht-bg-card)",
+                            color: active ? "var(--ht-text-primary)" : "var(--ht-text-secondary)",
+                            cursor: "pointer",
+                            textAlign: "left",
+                            fontFamily: "inherit",
+                            transition: "all 0.15s ease",
+                            display: "flex",
+                            flexDirection: "column",
+                            gap: "8px"
+                          }}
+                        >
+                          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", width: "100%" }}>
+                            <div style={{
+                              width: "32px",
+                              height: "32px",
+                              borderRadius: "9px",
+                              background: opt.iconBg,
+                              border: `1px solid ${opt.iconBorder}`,
+                              display: "flex",
+                              alignItems: "center",
+                              justifyContent: "center",
+                              color: opt.iconColor
+                            }}>
+                              {opt.icon}
+                            </div>
+                            {active ? (
+                              <span style={{
+                                display: "inline-flex",
+                                alignItems: "center",
+                                gap: "4px",
+                                color: "var(--ht-accent)",
+                                fontSize: "11.5px",
+                                fontWeight: 700
+                              }}>
+                                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+                                  <polyline points="20 6 9 17 4 12" />
+                                </svg>
+                                Selected
+                              </span>
+                            ) : (
+                              <span style={{
+                                width: "16px",
+                                height: "16px",
+                                borderRadius: "50%",
+                                border: "1.5px solid var(--ht-border-hover)",
+                                opacity: 0.55
+                              }} />
+                            )}
+                          </div>
+                          <div>
+                            <div style={{ fontWeight: 700, fontSize: "14px", marginBottom: "2px" }}>{opt.title}</div>
+                            <div style={{ fontSize: "12px", color: "var(--ht-text-muted)" }}>{opt.desc}</div>
+                          </div>
+                        </button>
+                      );
+                    })}
                   </div>
                 </div>
 
