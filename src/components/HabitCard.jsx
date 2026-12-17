@@ -109,7 +109,10 @@ export function HabitCard({
               <span style={{ color: "var(--ht-border-card, #374151)", fontSize: "10px" }}>|</span>
               {habit.frequency === "weekly" && habit.days && (
                 <span style={{ fontSize: "10px", color: "var(--ht-text-secondary, #6b7280)" }}>
-                  {habit.days.map(d => DAYS_SHORT[d]).join(", ")}
+                  {[...habit.days]
+                    .sort((a, b) => ((a + 6) % 7) - ((b + 6) % 7))
+                    .map(d => DAYS_SHORT[d])
+                    .join(", ")}
                 </span>
               )}
               {habit.frequency === "daily" && (

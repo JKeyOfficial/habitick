@@ -212,10 +212,36 @@ function formatRelativeTime(dateStr) {
   return date.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
 }
 
+function deriveAutoTitle(content) {
+  if (!content || content.startsWith('htv2:')) return '';
+  const withBreaks = content
+    .replace(/<\s*br\s*\/?>/gi, '\n')
+    .replace(/<\/(div|p|li|h[1-6]|blockquote)>/gi, '\n')
+    .replace(/<[^>]*>/g, ' ')
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/&amp;/gi, '&')
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;/gi, "'");
+  const firstLine = withBreaks
+    .split(/\r?\n/)
+    .map(l => l.replace(/\s+/g, ' ').trim())
+    .find(Boolean) || '';
+  if (!firstLine) return '';
+  if (firstLine.length <= 50) return firstLine;
+  const sliced = firstLine.slice(0, 50);
+  const lastSpace = sliced.lastIndexOf(' ');
+  return (lastSpace > 20 ? sliced.slice(0, lastSpace) : sliced).trim();
+}
+
 function getDocDisplayTitle(doc) {
-  if (!doc?.title) return 'Untitled Note';
-  if (doc.title.startsWith('htv2:')) {
+  if (doc?.title?.startsWith('htv2:')) {
     return 'Encrypted Note';
+  }
+  const trimmed = doc?.title?.trim();
+  if (!trimmed || trimmed === 'Untitled Note') {
+    return deriveAutoTitle(doc?.content) || 'Untitled Note';
   }
   return doc.title;
 }
@@ -876,9 +902,21 @@ export default function App() {
     const cleanText = (newContent || '').replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
     const wordCount = cleanText ? cleanText.split(/\s+/).filter(Boolean).length : 0;
     const isContentModified = updates.content !== undefined;
+
+    let nextTitle = updates.title !== undefined ? updates.title : doc.title;
+    if (isContentModified && updates.title === undefined) {
+      const currentTitle = (doc.title || '').trim();
+      const prevAuto = deriveAutoTitle(doc.content);
+      const isUnsetOrAuto = !currentTitle || currentTitle === 'Untitled Note' || (prevAuto && currentTitle === prevAuto);
+      if (isUnsetOrAuto) {
+        nextTitle = deriveAutoTitle(newContent) || 'Untitled Note';
+      }
+    }
+
     return {
       ...doc,
       ...updates,
+      title: nextTitle,
       word_count: wordCount,
       updated_at: isContentModified ? new Date().toISOString() : (doc.updated_at || doc.created_at || new Date().toISOString())
     };
@@ -2172,7 +2210,7 @@ export default function App() {
             {/* Note Title Input */}
             <input
               type="text"
-              value={currentDoc?.title || ''}
+              value={(currentDoc?.title === 'Untitled Note' && deriveAutoTitle(currentDoc?.content)) ? deriveAutoTitle(currentDoc?.content) : (currentDoc?.title || '')}
               onChange={e => handleUpdateCurrentDoc({ title: e.target.value })}
               placeholder="Untitled Note..."
               style={{

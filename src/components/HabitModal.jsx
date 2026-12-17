@@ -7,7 +7,10 @@ export function HabitModal({ habit, profile, habits = [], onSave, onClose }) {
   const [days, setDays] = useState(habit?.days || []);
   const [reminderTime, setReminderTime] = useState(habit?.reminder_time || "");
 
-  const toggleDay = i => setDays(prev => prev.includes(i) ? prev.filter(d => d !== i) : [...prev, i]);
+  const toggleDay = i => setDays(prev =>
+    (prev.includes(i) ? prev.filter(d => d !== i) : [...prev, i])
+      .sort((a, b) => ((a + 6) % 7) - ((b + 6) % 7))
+  );
 
   // Smart checking to filter out suggestions that are duplicates of existing habits or vague meta-advice
   const isDuplicateOrMeta = (recName) => {
