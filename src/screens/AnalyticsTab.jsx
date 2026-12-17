@@ -165,6 +165,7 @@ function getTypicalTimeStr(completionTimes, completions) {
 
 function AICoach({ habits, todos, goals = [], journalEntries, rangeDays, todayStr, isPremium, profile, setProfile, session, onRecommendHabit }) {
   const [loadingStep, setLoadingStep] = useState(0);
+  const [loadingProgress, setLoadingProgress] = useState(0);
   const [summary, setSummary] = useState(null);
   const [suggestions, setSuggestions] = useState([]);
   const [feedbackRating, setFeedbackRating] = useState(null);
@@ -418,11 +419,19 @@ Keep suggestions relevant to the completion times, stress levels, and journal re
     }
 
     setLoadingStep(1);
+    setLoadingProgress(14);
+    let progressTimer = null;
     try {
       await new Promise(r => setTimeout(r, 450));
       setLoadingStep(2);
+      setLoadingProgress(40);
       await new Promise(r => setTimeout(r, 450));
       setLoadingStep(3);
+      setLoadingProgress(62);
+
+      progressTimer = setInterval(() => {
+        setLoadingProgress(prev => (prev < 92 ? prev + (92 - prev) * 0.08 : prev));
+      }, 250);
 
       const prompt = buildPrompt();
       const response = await fetch('/api/ai-summary', {
@@ -526,12 +535,18 @@ Keep suggestions relevant to the completion times, stress levels, and journal re
       localStorage.setItem(cacheKey, text);
       localStorage.setItem(timestampKey, String(Date.now()));
 
+      if (progressTimer) clearInterval(progressTimer);
+      setLoadingProgress(100);
+      await new Promise(r => setTimeout(r, 180));
+
       setSummary({ isAI: true, text, cachedTime: Date.now() });
       setLoadingStep(4);
     } catch (err) {
+      if (progressTimer) clearInterval(progressTimer);
       console.error("Gemini API Connection Failed:", err);
       alert(`Failed to connect to Gemini API: ${err.message}`);
       setLoadingStep(0);
+      setLoadingProgress(0);
     }
   };
 
@@ -643,16 +658,29 @@ Keep suggestions relevant to the completion times, stress levels, and journal re
       )}
 
       {loadingStep > 0 && loadingStep < 4 && (
-        <div style={{ display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", padding: "32px 10px", gap: "12px" }}>
+        <div style={{ display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", padding: "30px 16px", gap: "12px" }}>
+          <div style={{ width: "100%", maxWidth: "340px", display: "flex", justifyContent: "space-between", alignItems: "center", gap: "12px" }}>
+            <span style={{ fontSize: "12.5px", color: "var(--ht-text-secondary)", fontWeight: 500 }}>{stepTexts[loadingStep]}</span>
+            <span style={{ fontSize: "11.5px", color: "var(--ht-text-muted)", fontWeight: 700, fontVariantNumeric: "tabular-nums" }}>{Math.round(loadingProgress)}%</span>
+          </div>
           <div style={{
-            width: "32px",
-            height: "32px",
-            borderRadius: "50%",
-            border: "2px solid var(--ht-border-card)",
-            borderTopColor: "var(--ht-accent)",
-            animation: "spin 0.9s linear infinite"
-          }} />
-          <span style={{ fontSize: "12.5px", color: "var(--ht-text-secondary)", fontWeight: 500 }}>{stepTexts[loadingStep]}</span>
+            width: "100%",
+            maxWidth: "340px",
+            height: "7px",
+            borderRadius: "999px",
+            background: "var(--ht-bg-card-subtle)",
+            border: "1px solid var(--ht-border-card)",
+            overflow: "hidden"
+          }}>
+            <div style={{
+              width: `${loadingProgress}%`,
+              height: "100%",
+              borderRadius: "999px",
+              background: "linear-gradient(90deg, #8b5cf6 0%, #3b82f6 100%)",
+              boxShadow: "0 0 10px rgba(139, 92, 246, 0.35)",
+              transition: "width 0.3s cubic-bezier(0.22, 1, 0.36, 1)"
+            }} />
+          </div>
         </div>
       )}
 

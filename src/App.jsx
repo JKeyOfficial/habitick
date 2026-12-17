@@ -1967,83 +1967,105 @@ function HabiTick() {
               /* TODAY VIEW LAYOUT */
               <>
                 {/* 1. WEEK CALENDAR STRIP */}
-                <div className="ht-week-calendar-strip" style={{ display: "flex", justifyContent: "space-between", background: "var(--ht-bg-card)", border: "1px solid var(--ht-border-card)", borderRadius: "16px", padding: "10px", marginBottom: "20px" }}>
-                  {getWeekDays(today).map((day) => {
-                    const isSel = day.dateStr === selectedDate;
-                    const isTod = day.dateStr === today;
-                    const isPast = day.dateStr < today;
+                {(() => {
+                  const weekDays = getWeekDays(today);
+                  const selectedIndex = weekDays.findIndex(d => d.dateStr === selectedDate);
+                  return (
+                    <div className="ht-week-calendar-strip" style={{ background: "var(--ht-bg-card)", border: "1px solid var(--ht-border-card)", borderRadius: "16px", padding: "10px", marginBottom: "20px" }}>
+                      <div style={{ position: "relative", display: "grid", gridTemplateColumns: "repeat(7, minmax(0, 1fr))", gap: "4px", width: "100%" }}>
+                        {selectedIndex >= 0 && (
+                          <div
+                            aria-hidden="true"
+                            style={{
+                              position: "absolute",
+                              top: 0,
+                              bottom: 0,
+                              left: 0,
+                              width: "calc((100% - 24px) / 7)",
+                              transform: `translateX(calc(${selectedIndex} * (100% + 4px)))`,
+                              transition: "transform 0.32s cubic-bezier(0.22, 1, 0.36, 1)",
+                              background: "linear-gradient(135deg, #3b82f6 0%, #2563eb 100%)",
+                              borderRadius: "12px",
+                              boxShadow: "0 4px 12px rgba(37, 99, 235, 0.3)",
+                              pointerEvents: "none",
+                              zIndex: 0
+                            }}
+                          />
+                        )}
+                        {weekDays.map((day) => {
+                          const isSel = day.dateStr === selectedDate;
+                          const isTod = day.dateStr === today;
+                          const isPast = day.dateStr < today;
 
-                    let bg = "transparent";
-                    let color = "var(--ht-text-secondary, #9ca3af)";
-                    let border = "1px solid transparent";
-                    let boxShadow = "none";
+                          let bg = "transparent";
+                          let color = "var(--ht-text-secondary, #9ca3af)";
+                          let border = "1px solid transparent";
 
-                    if (isSel) {
-                      bg = "linear-gradient(135deg, #3b82f6 0%, #2563eb 100%)";
-                      color = "#fff";
-                      boxShadow = "0 4px 12px rgba(37, 99, 235, 0.3)";
-                    } else if (isTod) {
-                      bg = "rgba(59, 130, 246, 0.08)";
-                      color = "var(--ht-accent, #3b82f6)";
-                      border = "1px solid rgba(59, 130, 246, 0.25)";
-                    } else if (isPast) {
-                      const pDateObj = parseDateLocal(day.dateStr);
-                      const pDow = pDateObj.getDay();
-                      const pScheduled = habits.filter(h =>
-                        (!h.createdDate || h.createdDate <= day.dateStr) &&
-                        (h.frequency === "daily" || (h.days && h.days.includes(pDow)))
-                      );
-                      const pDone = pScheduled.filter(h => (h.completedDates || []).includes(day.dateStr));
-                      const isAllDone = pScheduled.length > 0 && pDone.length === pScheduled.length;
-                      const isAnyMissing = pScheduled.length > 0 && pDone.length < pScheduled.length;
-                      const isShielded = (shieldedDates || []).includes(day.dateStr);
+                          if (isSel) {
+                            color = "#fff";
+                          } else if (isTod) {
+                            bg = "rgba(59, 130, 246, 0.08)";
+                            color = "var(--ht-accent, #3b82f6)";
+                            border = "1px solid rgba(59, 130, 246, 0.25)";
+                          } else if (isPast) {
+                            const pDateObj = parseDateLocal(day.dateStr);
+                            const pDow = pDateObj.getDay();
+                            const pScheduled = habits.filter(h =>
+                              (!h.createdDate || h.createdDate <= day.dateStr) &&
+                              (h.frequency === "daily" || (h.days && h.days.includes(pDow)))
+                            );
+                            const pDone = pScheduled.filter(h => (h.completedDates || []).includes(day.dateStr));
+                            const isAllDone = pScheduled.length > 0 && pDone.length === pScheduled.length;
+                            const isAnyMissing = pScheduled.length > 0 && pDone.length < pScheduled.length;
+                            const isShielded = (shieldedDates || []).includes(day.dateStr);
 
-                      if (isAllDone) {
-                        bg = "rgba(16, 185, 129, 0.08)";
-                        color = "#10b981";
-                        border = "1px solid rgba(16, 185, 129, 0.2)";
-                      } else if (isShielded) {
-                        bg = "rgba(59, 130, 246, 0.08)";
-                        color = "var(--ht-accent, #60a5fa)";
-                        border = "1px solid rgba(59, 130, 246, 0.25)";
-                      } else if (isAnyMissing) {
-                        bg = "rgba(245, 158, 11, 0.08)";
-                        color = "#f59e0b";
-                        border = "1px solid rgba(245, 158, 11, 0.2)";
-                      }
-                    }
+                            if (isAllDone) {
+                              bg = "rgba(16, 185, 129, 0.08)";
+                              color = "#10b981";
+                              border = "1px solid rgba(16, 185, 129, 0.2)";
+                            } else if (isShielded) {
+                              bg = "rgba(59, 130, 246, 0.08)";
+                              color = "var(--ht-accent, #60a5fa)";
+                              border = "1px solid rgba(59, 130, 246, 0.25)";
+                            } else if (isAnyMissing) {
+                              bg = "rgba(245, 158, 11, 0.08)";
+                              color = "#f59e0b";
+                              border = "1px solid rgba(245, 158, 11, 0.2)";
+                            }
+                          }
 
-                    return (
-                      <button
-                        key={day.dateStr}
-                        onClick={() => setSelectedDate(day.dateStr)}
-                        style={{
-                          flex: 1,
-                          display: "flex",
-                          flexDirection: "column",
-                          alignItems: "center",
-                          background: bg,
-                          border,
-                          borderRadius: "12px",
-                          padding: "8px 2px",
-                          color,
-                          cursor: "pointer",
-                          transition: "all 0.2s cubic-bezier(0.4, 0, 0.2, 1)",
-                          boxShadow,
-                          margin: "0 2px",
-                          position: "relative"
-                        }}
-                      >
-                        <span style={{ fontSize: "9px", fontWeight: 700, textTransform: "uppercase", marginBottom: "4px", opacity: isSel ? 0.95 : 0.7, color: isSel ? "#fff" : "var(--ht-text-muted, #6b7280)" }}>
-                          {day.dayName}
-                        </span>
-                        <span style={{ fontSize: "14px", fontWeight: 800, color: isSel ? "#fff" : color }}>
-                          {day.dayNum}
-                        </span>
-                      </button>
-                    );
-                  })}
-                </div>
+                          return (
+                            <button
+                              key={day.dateStr}
+                              onClick={() => setSelectedDate(day.dateStr)}
+                              style={{
+                                display: "flex",
+                                flexDirection: "column",
+                                alignItems: "center",
+                                background: bg,
+                                border,
+                                borderRadius: "12px",
+                                padding: "8px 2px",
+                                color,
+                                cursor: "pointer",
+                                transition: "color 0.2s ease, background 0.2s ease, border-color 0.2s ease, transform 0.12s ease",
+                                position: "relative",
+                                zIndex: 1
+                              }}
+                            >
+                              <span style={{ fontSize: "9px", fontWeight: 700, textTransform: "uppercase", marginBottom: "4px", opacity: isSel ? 0.95 : 0.7, color: isSel ? "#fff" : "var(--ht-text-muted, #6b7280)", transition: "color 0.2s ease" }}>
+                                {day.dayName}
+                              </span>
+                              <span style={{ fontSize: "14px", fontWeight: 800, color: isSel ? "#fff" : color, transition: "color 0.2s ease" }}>
+                                {day.dayNum}
+                              </span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  );
+                })()}
 
                 {/* Warning header when looking at past dates */}
                 {selectedDate !== today && (
