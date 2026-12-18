@@ -5,10 +5,103 @@ export const IMAGE_BUCKET = 'doc-images';
 export const PLACEHOLDER_PIXEL =
   'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
 
+const IDB_NAME = 'ht_docs_images';
+const IDB_VERSION = 1;
+const STORE_BLOBS = 'blobs';
+const STORE_DELETES = 'pendingDeletes';
+
 // In-memory cache mapping storage path -> decrypted blob: object URL
 const resolvedUrlCache = new Map();
 // Track if the bucket is confirmed missing during this session to avoid repeated 404s
 let bucketUnavailable = false;
+let idbPromise = null;
+let flushing = false;
+
+function openImageDb() {
+  if (typeof indexedDB === 'undefined') return Promise.resolve(null);
+  if (idbPromise) return idbPromise;
+
+  idbPromise = new Promise((resolve) => {
+    try {
+      const req = indexedDB.open(IDB_NAME, IDB_VERSION);
+      req.onupgradeneeded = () => {
+        const db = req.result;
+        if (!db.objectStoreNames.contains(STORE_BLOBS)) {
+          db.createObjectStore(STORE_BLOBS, { keyPath: 'path' });
+        }
+        if (!db.objectStoreNames.contains(STORE_DELETES)) {
+          db.createObjectStore(STORE_DELETES, { keyPath: 'path' });
+        }
+      };
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => resolve(null);
+    } catch {
+      resolve(null);
+    }
+  });
+
+  return idbPromise;
+}
+
+async function idbGet(storeName, key) {
+  const db = await openImageDb();
+  if (!db) return null;
+  return new Promise((resolve) => {
+    try {
+      const tx = db.transaction(storeName, 'readonly');
+      const req = tx.objectStore(storeName).get(key);
+      req.onsuccess = () => resolve(req.result || null);
+      req.onerror = () => resolve(null);
+    } catch {
+      resolve(null);
+    }
+  });
+}
+
+async function idbPut(storeName, value) {
+  const db = await openImageDb();
+  if (!db) return false;
+  return new Promise((resolve) => {
+    try {
+      const tx = db.transaction(storeName, 'readwrite');
+      tx.objectStore(storeName).put(value);
+      tx.oncomplete = () => resolve(true);
+      tx.onerror = () => resolve(false);
+    } catch {
+      resolve(false);
+    }
+  });
+}
+
+async function idbDelete(storeName, key) {
+  const db = await openImageDb();
+  if (!db) return false;
+  return new Promise((resolve) => {
+    try {
+      const tx = db.transaction(storeName, 'readwrite');
+      tx.objectStore(storeName).delete(key);
+      tx.oncomplete = () => resolve(true);
+      tx.onerror = () => resolve(false);
+    } catch {
+      resolve(false);
+    }
+  });
+}
+
+async function idbGetAll(storeName) {
+  const db = await openImageDb();
+  if (!db) return [];
+  return new Promise((resolve) => {
+    try {
+      const tx = db.transaction(storeName, 'readonly');
+      const req = tx.objectStore(storeName).getAll();
+      req.onsuccess = () => resolve(req.result || []);
+      req.onerror = () => resolve([]);
+    } catch {
+      resolve([]);
+    }
+  });
+}
 
 function dataUrlToBytes(dataUrl) {
   const commaIdx = dataUrl.indexOf(',');
@@ -48,14 +141,31 @@ async function decryptBinary(encryptedBuffer, userId) {
   return crypto.subtle.decrypt({ name: 'AES-GCM', iv }, key, ciphertext);
 }
 
+async function uploadBlobToBucket(path, encryptedBytes) {
+  const { error } = await supabase.storage
+    .from(IMAGE_BUCKET)
+    .upload(path, new Blob([encryptedBytes], { type: 'application/octet-stream' }), {
+      contentType: 'application/octet-stream',
+      cacheControl: '31536000',
+      upsert: true,
+    });
+
+  if (error) {
+    const msg = String(error.message || '').toLowerCase();
+    if (msg.includes('bucket not found') || error.statusCode === '404') {
+      bucketUnavailable = true;
+    }
+    return { ok: false, error };
+  }
+  return { ok: true };
+}
+
 /**
- * Encrypts compressed image bytes client-side (AES-256-GCM) and uploads to
- * the private Supabase Storage bucket `doc-images`.
- * Returns `{ path, mime, objectUrl, bytes }` on success, or `null` if unavailable
- * (offline, guest, or bucket not yet created) so the caller can fall back cleanly.
+ * Encrypts compressed image bytes client-side (AES-256-GCM), saves immediately
+ * to IndexedDB for offline resilience, and uploads to Supabase Storage when online.
  */
 export async function uploadEncryptedImage(dataUrl, userId, docId) {
-  if (!userId || !docId || !navigator.onLine || bucketUnavailable) {
+  if (!userId || !docId || bucketUnavailable) {
     return null;
   }
 
@@ -65,41 +175,61 @@ export async function uploadEncryptedImage(dataUrl, userId, docId) {
     const imgId = crypto.randomUUID();
     const path = `${userId}/${docId}/${imgId}.bin`;
 
-    const { error } = await supabase.storage
-      .from(IMAGE_BUCKET)
-      .upload(path, new Blob([encrypted], { type: 'application/octet-stream' }), {
-        contentType: 'application/octet-stream',
-        cacheControl: '31536000',
-        upsert: false,
-      });
-
-    if (error) {
-      const msg = String(error.message || '').toLowerCase();
-      if (msg.includes('bucket not found') || error.statusCode === '404') {
-        bucketUnavailable = true;
+    let synced = false;
+    if (navigator.onLine) {
+      const res = await uploadBlobToBucket(path, encrypted);
+      if (res.ok) {
+        synced = true;
+      } else if (bucketUnavailable) {
+        return null;
       }
-      console.warn('Image storage upload skipped (falling back to inline):', error.message);
-      return null;
     }
+
+    // Always persist locally in IndexedDB (pending=true if offline/failed upload)
+    await idbPut(STORE_BLOBS, {
+      path,
+      mime,
+      data: encrypted.buffer,
+      pending: !synced,
+      userId,
+    });
 
     const objectUrl = URL.createObjectURL(new Blob([bytes], { type: mime }));
     resolvedUrlCache.set(path, objectUrl);
 
-    return { path, mime, objectUrl, bytes: encrypted.byteLength };
+    return { path, mime, objectUrl, bytes: encrypted.byteLength, offlineQueued: !synced };
   } catch (err) {
-    console.warn('Encrypted image upload failed (falling back to inline):', err);
+    console.warn('Encrypted image save failed (falling back to inline):', err);
     return null;
   }
 }
 
 /**
- * Downloads and decrypts an image blob from Supabase Storage, returning a cached object URL.
+ * Resolves an image URL from memory cache -> IndexedDB -> Supabase Storage,
+ * caching downloaded blobs into IndexedDB for future offline reads.
  */
 export async function resolveEncryptedImageUrl(path, mime, userId) {
   if (!path || !userId) return null;
   if (resolvedUrlCache.has(path)) {
     return resolvedUrlCache.get(path);
   }
+
+  // 1. Try local IndexedDB cache first (works offline, 0ms network)
+  const cached = await idbGet(STORE_BLOBS, path);
+  if (cached?.data) {
+    try {
+      const decrypted = await decryptBinary(cached.data, userId);
+      const objectUrl = URL.createObjectURL(
+        new Blob([decrypted], { type: cached.mime || mime || 'image/webp' })
+      );
+      resolvedUrlCache.set(path, objectUrl);
+      return objectUrl;
+    } catch (err) {
+      console.warn('Failed to decrypt cached image:', err);
+    }
+  }
+
+  // 2. Fallback to Supabase Storage if online
   if (!navigator.onLine) return null;
 
   try {
@@ -113,6 +243,15 @@ export async function resolveEncryptedImageUrl(path, mime, userId) {
     }
 
     const buffer = await data.arrayBuffer();
+    // Persist encrypted blob to IndexedDB for future offline access
+    await idbPut(STORE_BLOBS, {
+      path,
+      mime: mime || 'image/webp',
+      data: buffer,
+      pending: false,
+      userId,
+    });
+
     const decrypted = await decryptBinary(buffer, userId);
     const objectUrl = URL.createObjectURL(new Blob([decrypted], { type: mime || 'image/webp' }));
     resolvedUrlCache.set(path, objectUrl);
@@ -124,7 +263,8 @@ export async function resolveEncryptedImageUrl(path, mime, userId) {
 }
 
 /**
- * Best-effort cleanup of a deleted image blob from Supabase Storage.
+ * Removes an image from memory cache, IndexedDB, and Supabase Storage
+ * (or queues the delete in IndexedDB if currently offline).
  */
 export async function deleteEncryptedImage(path) {
   if (!path) return;
@@ -133,10 +273,51 @@ export async function deleteEncryptedImage(path) {
     URL.revokeObjectURL(cached);
     resolvedUrlCache.delete(path);
   }
-  if (!navigator.onLine) return;
+  await idbDelete(STORE_BLOBS, path);
+
+  if (!navigator.onLine) {
+    await idbPut(STORE_DELETES, { path });
+    return;
+  }
   try {
     await supabase.storage.from(IMAGE_BUCKET).remove([path]);
-  } catch (err) {
-    console.warn('Failed to remove image blob:', err);
+  } catch {
+    await idbPut(STORE_DELETES, { path });
+  }
+}
+
+/**
+ * Replays any pending offline image uploads and deletes when back online.
+ */
+export async function flushPendingImageSync(userId) {
+  if (!userId || !navigator.onLine || bucketUnavailable || flushing) return;
+  flushing = true;
+  try {
+    // 1. Replay pending uploads
+    const allBlobs = await idbGetAll(STORE_BLOBS);
+    const pendingUploads = allBlobs.filter(b => b.pending && b.userId === userId && b.data);
+    for (const item of pendingUploads) {
+      const res = await uploadBlobToBucket(item.path, new Uint8Array(item.data));
+      if (res.ok) {
+        await idbPut(STORE_BLOBS, { ...item, pending: false });
+      } else if (bucketUnavailable) {
+        break;
+      }
+    }
+
+    // 2. Replay pending deletes
+    const pendingDeletes = await idbGetAll(STORE_DELETES);
+    for (const del of pendingDeletes) {
+      try {
+        const { error } = await supabase.storage.from(IMAGE_BUCKET).remove([del.path]);
+        if (!error) {
+          await idbDelete(STORE_DELETES, del.path);
+        }
+      } catch {
+        // Retry next reconnect
+      }
+    }
+  } finally {
+    flushing = false;
   }
 }

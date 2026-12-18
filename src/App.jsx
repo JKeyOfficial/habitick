@@ -735,29 +735,49 @@ function HabiTick() {
       if (!Array.isArray(queue) || queue.length === 0) return;
 
       const userTimezone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+      const remaining = [];
+
       for (const item of queue) {
-        if (item.isDone) {
-          await supabase.from("habit_completions").delete().eq("habit_id", item.habitId).eq("completed_date", item.dateStr);
-        } else {
-          await supabase.from("habit_completions").insert({
-            habit_id: item.habitId,
-            user_id: uid,
-            completed_date: item.dateStr,
-            completed_at: item.timestamp || new Date().toISOString(),
-            timezone: userTimezone
-          });
+        try {
+          if (item.isDone) {
+            const { error } = await supabase
+              .from("habit_completions")
+              .delete()
+              .eq("habit_id", item.habitId)
+              .eq("completed_date", item.dateStr);
+            if (error) throw error;
+          } else {
+            const { error } = await supabase
+              .from("habit_completions")
+              .insert({
+                habit_id: item.habitId,
+                user_id: uid,
+                completed_date: item.dateStr,
+                completed_at: item.timestamp || new Date().toISOString(),
+                timezone: userTimezone
+              });
+            if (error && error.code !== "23505") throw error;
+          }
+        } catch (itemErr) {
+          console.warn("Keeping failed habit completion in offline queue:", itemErr);
+          remaining.push(item);
         }
       }
-      localStorage.removeItem(queueKey);
+
+      if (remaining.length > 0) {
+        localStorage.setItem(queueKey, JSON.stringify(remaining));
+      } else {
+        localStorage.removeItem(queueKey);
+      }
     } catch (e) {
       console.warn("Error flushing pending habit completions:", e);
     }
   };
 
   useEffect(() => {
-    const handleOnline = () => {
+    const handleOnline = async () => {
       if (session?.user?.id) {
-        flushPendingCompletions(session.user.id);
+        await flushPendingCompletions(session.user.id);
         loadAll();
       }
     };
@@ -959,25 +979,42 @@ function HabiTick() {
     if (!habit) return;
     const isDone = habit.completedDates.includes(dateStr);
     const nowStr = new Date().toISOString();
-    setHabits(prev => prev.map(h => {
-      if (h.id !== habitId) return h;
-      return {
-        ...h,
-        completedDates: isDone 
-          ? h.completedDates.filter(d => d !== dateStr) 
-          : [...h.completedDates, dateStr],
-        completionTimes: isDone
-          ? (() => { const copy = { ...h.completionTimes }; delete copy[dateStr]; return copy; })()
-          : { ...h.completionTimes, [dateStr]: nowStr }
-      };
-    }));
+    setHabits(prev => {
+      const next = prev.map(h => {
+        if (h.id !== habitId) return h;
+        return {
+          ...h,
+          completedDates: isDone
+            ? h.completedDates.filter(d => d !== dateStr)
+            : [...h.completedDates, dateStr],
+          completionTimes: isDone
+            ? (() => { const copy = { ...h.completionTimes }; delete copy[dateStr]; return copy; })()
+            : { ...h.completionTimes, [dateStr]: nowStr }
+        };
+      });
+      // Keep offline cache in sync so reloading while still offline preserves toggles
+      try {
+        const cacheKey = `ht_offline_cache_${session.user.id}`;
+        const cachedRaw = localStorage.getItem(cacheKey);
+        if (cachedRaw) {
+          const cached = JSON.parse(cachedRaw);
+          cached.habits = next;
+          localStorage.setItem(cacheKey, JSON.stringify(cached));
+        }
+      } catch (e) {}
+      return next;
+    });
 
     const queueOfflineToggle = () => {
       try {
         const queueKey = `ht_pending_completions_${session.user.id}`;
-        const queue = JSON.parse(localStorage.getItem(queueKey) || "[]");
-        queue.push({ habitId, dateStr, isDone, timestamp: nowStr });
-        localStorage.setItem(queueKey, JSON.stringify(queue));
+        const existing = JSON.parse(localStorage.getItem(queueKey) || "[]");
+        // Deduplicate by (habitId, dateStr), keeping the latest intended action
+        const filtered = Array.isArray(existing)
+          ? existing.filter(item => !(item.habitId === habitId && item.dateStr === dateStr))
+          : [];
+        filtered.push({ habitId, dateStr, isDone, timestamp: nowStr });
+        localStorage.setItem(queueKey, JSON.stringify(filtered));
       } catch (e) {}
     };
 

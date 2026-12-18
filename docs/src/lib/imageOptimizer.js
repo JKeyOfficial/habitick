@@ -10,7 +10,7 @@
  */
 
 const MAX_INPUT_BYTES = 15 * 1024 * 1024; // 15 MB safety guard
-const MAX_DIMENSION = 1400; // Crisp on retina laptops/tablets for slides & notes
+const MAX_DIMENSION = 1800; // Crisp on retina laptops/tablets and fullscreen zoom for slides & text
 const TARGET_BYTES = 140 * 1024; // ~140 KB sweet spot for fast sync & E2EE storage
 const SKIP_IF_SMALLER_BYTES = 55 * 1024; // Already tiny — avoid unnecessary re-encoding
 const MIN_QUALITY = 0.58;

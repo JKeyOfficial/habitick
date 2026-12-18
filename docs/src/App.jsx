@@ -23,6 +23,7 @@ import {
   uploadEncryptedImage,
   resolveEncryptedImageUrl,
   deleteEncryptedImage,
+  flushPendingImageSync,
 } from './lib/imageStorage.js';
 import './index.css';
 
@@ -560,6 +561,9 @@ export default function App() {
         syncWithSupabase(session.user.id, setSyncStatus).then(mergedDocs => {
           if (active && mergedDocs && mergedDocs.length > 0) {
             setDocs(mergedDocs);
+            setCurrentDocId(prevId =>
+              mergedDocs.some(d => d.id === prevId) ? prevId : mergedDocs[0].id
+            );
           }
         });
       } else if (event === 'SIGNED_OUT') {
@@ -1135,6 +1139,16 @@ export default function App() {
       document.removeEventListener('pointerdown', onDocClick);
     };
   }, [selectedImgState !== null]);
+
+  // Flush queued offline image uploads/deletes on sign-in and reconnect
+  useEffect(() => {
+    const userId = session?.user?.id;
+    if (!userId) return;
+    flushPendingImageSync(userId);
+    const onOnline = () => flushPendingImageSync(userId);
+    window.addEventListener('online', onOnline);
+    return () => window.removeEventListener('online', onOnline);
+  }, [session?.user?.id]);
 
   // Close fullscreen image lightbox on Escape
   useEffect(() => {
