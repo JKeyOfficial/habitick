@@ -348,6 +348,10 @@ export default function App() {
   const [imgToast, setImgToast] = useState(null);
   const [isEditorDragOver, setIsEditorDragOver] = useState(false);
   const [dropLineStyle, setDropLineStyle] = useState(null); // { top, left, width }
+  const [lightboxImg, setLightboxImg] = useState(null); // { src, alt, caption }
+  const [lightboxZoom, setLightboxZoom] = useState(1);
+  const [lightboxPan, setLightboxPan] = useState({ x: 0, y: 0 });
+  const lightboxPanRef = useRef(null);
   const syncTimeoutRef = useRef(null);
   const pendingDocRef = useRef(null);
   const lastSyncTimeRef = useRef(Date.now());
@@ -946,6 +950,19 @@ export default function App() {
     requestAnimationFrame(syncSelectedImageRect);
   };
 
+  const handleOpenImageFullscreen = (figOverride = null) => {
+    const fig = figOverride || selectedImgElRef.current;
+    if (!fig) return;
+    const img = fig.querySelector('img');
+    if (!img) return;
+    const src = img.getAttribute('src');
+    if (!src) return;
+    const caption = fig.querySelector('figcaption')?.textContent?.trim() || '';
+    setLightboxZoom(1);
+    setLightboxPan({ x: 0, y: 0 });
+    setLightboxImg({ src, alt: img.getAttribute('alt') || 'Image', caption });
+  };
+
   const handleImageDelete = () => {
     const fig = selectedImgElRef.current;
     if (!fig) return;
@@ -1118,6 +1135,16 @@ export default function App() {
       document.removeEventListener('pointerdown', onDocClick);
     };
   }, [selectedImgState !== null]);
+
+  // Close fullscreen image lightbox on Escape
+  useEffect(() => {
+    if (!lightboxImg) return;
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape') setLightboxImg(null);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [lightboxImg]);
 
   // Clear image selection & hydrate E2EE Supabase Storage images when switching docs
   useEffect(() => {
@@ -2839,6 +2866,14 @@ export default function App() {
                     <div className="ht-img-tb-sep" />
                     <button type="button" className="ht-img-tb-btn" title="Move up" onClick={() => handleImageMove('up')}>↑</button>
                     <button type="button" className="ht-img-tb-btn" title="Move down" onClick={() => handleImageMove('down')}>↓</button>
+                    <button type="button" className="ht-img-tb-btn" title="View fullscreen" onClick={() => handleOpenImageFullscreen()}>
+                      <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                        <polyline points="15 3 21 3 21 9" />
+                        <polyline points="9 21 3 21 3 15" />
+                        <line x1="21" y1="3" x2="14" y2="10" />
+                        <line x1="3" y1="21" x2="10" y2="14" />
+                      </svg>
+                    </button>
                     <button type="button" className="ht-img-tb-btn danger" title="Remove image" onClick={handleImageDelete}>✕</button>
                   </div>
                   <div
@@ -2866,6 +2901,140 @@ export default function App() {
               <div className="ht-img-toast no-print">
                 <span style={{ width: '7px', height: '7px', borderRadius: '50%', background: '#3b82f6' }} />
                 <span>{imgToast}</span>
+              </div>
+            )}
+
+            {lightboxImg && (
+              <div
+                className="ht-img-lightbox no-print"
+                onClick={() => setLightboxImg(null)}
+                onWheel={(e) => {
+                  e.preventDefault();
+                  const delta = e.deltaY < 0 ? 0.2 : -0.2;
+                  setLightboxZoom(prev => {
+                    const next = Math.max(1, Math.min(5, Number((prev + delta).toFixed(2))));
+                    if (next === 1) setLightboxPan({ x: 0, y: 0 });
+                    return next;
+                  });
+                }}
+              >
+                <div
+                  onClick={(e) => e.stopPropagation()}
+                  style={{
+                    position: 'fixed',
+                    top: '18px',
+                    left: '18px',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '4px',
+                    padding: '4px 6px',
+                    borderRadius: '10px',
+                    background: 'rgba(24, 24, 27, 0.85)',
+                    border: '1px solid rgba(255, 255, 255, 0.14)',
+                    color: '#f4f4f5',
+                    fontSize: '12px',
+                    fontVariantNumeric: 'tabular-nums',
+                    zIndex: 10051
+                  }}
+                >
+                  <button
+                    type="button"
+                    className="ht-img-tb-btn"
+                    style={{ color: '#f4f4f5' }}
+                    title="Zoom out"
+                    onClick={() => setLightboxZoom(prev => {
+                      const next = Math.max(1, Number((prev - 0.5).toFixed(2)));
+                      if (next === 1) setLightboxPan({ x: 0, y: 0 });
+                      return next;
+                    })}
+                  >
+                    −
+                  </button>
+                  <span style={{ minWidth: '42px', textAlign: 'center', fontWeight: 600 }}>
+                    {Math.round(lightboxZoom * 100)}%
+                  </span>
+                  <button
+                    type="button"
+                    className="ht-img-tb-btn"
+                    style={{ color: '#f4f4f5' }}
+                    title="Zoom in"
+                    onClick={() => setLightboxZoom(prev => Math.min(5, Number((prev + 0.5).toFixed(2))))}
+                  >
+                    +
+                  </button>
+                  {lightboxZoom > 1 && (
+                    <button
+                      type="button"
+                      className="ht-img-tb-btn"
+                      style={{ color: '#60a5fa', marginLeft: '2px' }}
+                      onClick={() => {
+                        setLightboxZoom(1);
+                        setLightboxPan({ x: 0, y: 0 });
+                      }}
+                    >
+                      Reset
+                    </button>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  className="ht-img-lightbox-close"
+                  title="Close (Esc)"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setLightboxImg(null);
+                  }}
+                >
+                  ✕
+                </button>
+                <img
+                  src={lightboxImg.src}
+                  alt={lightboxImg.alt}
+                  className="ht-img-lightbox-img"
+                  draggable={false}
+                  style={{
+                    transform: `translate(${lightboxPan.x}px, ${lightboxPan.y}px) scale(${lightboxZoom})`,
+                    transition: lightboxPanRef.current ? 'none' : 'transform 0.16s ease-out',
+                    cursor: lightboxZoom > 1 ? 'grab' : 'zoom-in',
+                  }}
+                  onClick={(e) => e.stopPropagation()}
+                  onDoubleClick={(e) => {
+                    e.stopPropagation();
+                    if (lightboxZoom > 1) {
+                      setLightboxZoom(1);
+                      setLightboxPan({ x: 0, y: 0 });
+                    } else {
+                      setLightboxZoom(2);
+                    }
+                  }}
+                  onPointerDown={(e) => {
+                    if (lightboxZoom <= 1) return;
+                    e.stopPropagation();
+                    e.currentTarget.setPointerCapture?.(e.pointerId);
+                    lightboxPanRef.current = {
+                      startX: e.clientX,
+                      startY: e.clientY,
+                      origX: lightboxPan.x,
+                      origY: lightboxPan.y,
+                    };
+                  }}
+                  onPointerMove={(e) => {
+                    const p = lightboxPanRef.current;
+                    if (!p) return;
+                    setLightboxPan({
+                      x: p.origX + (e.clientX - p.startX),
+                      y: p.origY + (e.clientY - p.startY),
+                    });
+                  }}
+                  onPointerUp={() => {
+                    lightboxPanRef.current = null;
+                  }}
+                />
+                {lightboxImg.caption && (
+                  <div className="ht-img-lightbox-caption" onClick={(e) => e.stopPropagation()}>
+                    {lightboxImg.caption}
+                  </div>
+                )}
               </div>
             )}
           </div>
