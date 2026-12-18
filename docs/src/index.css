@@ -69,6 +69,210 @@
   user-select: text;
 }
 
+/* Embedded Images in Note Editor — predictable, word-processor-beating layout */
+.note-editor figure.ht-img-figure {
+  position: relative;
+  display: block;
+  margin: 14px auto;
+  max-width: 100%;
+  border-radius: 10px;
+  border: 2px solid transparent;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+  user-select: none;
+  clear: none;
+  line-height: 0;
+}
+
+.note-editor figure.ht-img-figure img {
+  display: block;
+  width: 100%;
+  height: auto;
+  border-radius: 8px;
+  pointer-events: none;
+}
+
+.note-editor figure.ht-img-figure:hover {
+  border-color: rgba(59, 130, 246, 0.35);
+}
+
+.note-editor figure.ht-img-figure.ht-img-selected {
+  border-color: #2563eb;
+  box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.18);
+}
+
+.note-editor figure.ht-img-figure.ht-align-left {
+  margin-left: 0;
+  margin-right: auto;
+  float: none;
+}
+
+.note-editor figure.ht-img-figure.ht-align-center {
+  margin-left: auto;
+  margin-right: auto;
+  float: none;
+}
+
+.note-editor figure.ht-img-figure.ht-align-right {
+  margin-left: auto;
+  margin-right: 0;
+  float: none;
+}
+
+.note-editor figure.ht-img-figure.ht-align-float-left {
+  float: left;
+  margin: 4px 18px 10px 0;
+}
+
+.note-editor figure.ht-img-figure.ht-align-float-right {
+  float: right;
+  margin: 4px 0 10px 18px;
+}
+
+.note-editor figure.ht-img-figure figcaption {
+  line-height: 1.4;
+  font-size: 12px;
+  color: var(--ht-text-muted);
+  text-align: center;
+  padding: 6px 8px 2px;
+  user-select: text;
+  outline: none;
+  min-height: 18px;
+}
+
+.note-editor figure.ht-img-figure figcaption:empty::before {
+  content: 'Add caption...';
+  color: var(--ht-text-muted);
+  opacity: 0.6;
+}
+
+/* Prevent floated images from colliding across sections */
+.note-editor h1,
+.note-editor h2,
+.note-editor h3,
+.note-editor hr {
+  clear: both;
+}
+
+/* Drag-over overlay on editor canvas */
+.note-editor.ht-editor-dragover {
+  outline: 2px dashed #3b82f6;
+  outline-offset: 8px;
+  border-radius: 10px;
+  background: rgba(37, 99, 235, 0.04);
+}
+
+/* Floating Image Control Bar (rendered in React outside contentEditable) */
+.ht-img-toolbar {
+  position: fixed;
+  z-index: 9500;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 4px 5px;
+  border-radius: 10px;
+  background: var(--ht-bg-sidebar);
+  border: 1px solid var(--ht-border-card);
+  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.45);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  user-select: none;
+}
+
+.ht-img-tb-btn {
+  height: 26px;
+  min-width: 26px;
+  padding: 0 6px;
+  border-radius: 6px;
+  border: none;
+  background: transparent;
+  color: var(--ht-text-secondary);
+  font-size: 11px;
+  font-weight: 600;
+  font-family: inherit;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: background 0.12s ease, color 0.12s ease;
+}
+
+.ht-img-tb-btn:hover {
+  background: var(--ht-bg-card-subtle);
+  color: var(--ht-text-primary);
+}
+
+.ht-img-tb-btn.active {
+  background: rgba(37, 99, 235, 0.18);
+  color: #60a5fa;
+}
+
+.ht-img-tb-btn.danger:hover {
+  background: rgba(239, 68, 68, 0.15);
+  color: #f87171;
+}
+
+.ht-img-tb-sep {
+  width: 1px;
+  height: 16px;
+  background: var(--ht-border-card);
+  margin: 0 3px;
+}
+
+/* Corner Resize Handle */
+.ht-img-resize-handle {
+  position: fixed;
+  z-index: 9501;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: #2563eb;
+  border: 2px solid #ffffff;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.4);
+  cursor: nwse-resize;
+  transform: translate(-50%, -50%);
+  touch-action: none;
+}
+
+/* Drop insertion line when reordering images */
+.ht-img-drop-line {
+  position: fixed;
+  z-index: 9502;
+  height: 3px;
+  border-radius: 999px;
+  background: #3b82f6;
+  box-shadow: 0 0 10px rgba(59, 130, 246, 0.65);
+  pointer-events: none;
+}
+
+/* Non-intrusive image compression toast */
+.ht-img-toast {
+  position: fixed;
+  bottom: 20px;
+  right: 20px;
+  z-index: 9600;
+  padding: 8px 14px;
+  border-radius: 10px;
+  background: var(--ht-bg-sidebar);
+  border: 1px solid var(--ht-border-card);
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.4);
+  color: var(--ht-text-primary);
+  font-size: 12px;
+  font-weight: 500;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  pointer-events: none;
+}
+
+@media (max-width: 640px) {
+  .note-editor figure.ht-img-figure.ht-align-float-left,
+  .note-editor figure.ht-img-figure.ht-align-float-right {
+    float: none;
+    margin: 14px auto;
+    width: 100% !important;
+  }
+}
+
 /* Ensure reset/default text colors properly inherit theme foreground (dark/light) */
 .note-editor font:not([color]),
 .note-editor font[color="inherit"],

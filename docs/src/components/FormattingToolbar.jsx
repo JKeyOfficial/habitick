@@ -39,6 +39,7 @@ export function FormattingToolbar({
   onApplyHighlight,
   onApplyFontSize,
   onApplyBlock,
+  onInsertImage,
   currentBlock = 'p',
   currentFontSize = '16px',
   activeStyles = {}
@@ -572,7 +573,37 @@ export function FormattingToolbar({
 
       <div style={{ width: '1px', height: '18px', background: 'var(--ht-border-card)', margin: '0 4px' }} />
 
-      {/* 7. Clear Formatting */}
+      {/* 7. Insert Image */}
+      {onInsertImage && (
+        <>
+          <button
+            type="button"
+            onMouseDown={handleAction(() => onInsertImage())}
+            title="Insert Image (paste, drag & drop, or click)"
+            style={{
+              width: '28px',
+              height: '28px',
+              borderRadius: '6px',
+              border: 'none',
+              background: 'transparent',
+              color: 'var(--ht-text-muted)',
+              cursor: 'pointer',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center'
+            }}
+          >
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+              <rect x="3" y="3" width="18" height="18" rx="2" ry="2" />
+              <circle cx="8.5" cy="8.5" r="1.5" />
+              <polyline points="21 15 16 10 5 21" />
+            </svg>
+          </button>
+          <div style={{ width: '1px', height: '18px', background: 'var(--ht-border-card)', margin: '0 4px' }} />
+        </>
+      )}
+
+      {/* 8. Clear Formatting */}
       <button
         type="button"
         onMouseDown={handleAction(() => {

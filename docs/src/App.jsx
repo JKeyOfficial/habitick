@@ -17,6 +17,13 @@ import { FileManagerModal } from './components/FileManagerModal.jsx';
 import DOMPurify from 'dompurify';
 import { setSharedAuthCookie, getSharedAuthCookie, clearSharedAuthCookie } from './lib/sso.js';
 import { decryptText } from './lib/crypto.js';
+import { compressImageForDocs, formatBytes } from './lib/imageOptimizer.js';
+import {
+  PLACEHOLDER_PIXEL,
+  uploadEncryptedImage,
+  resolveEncryptedImageUrl,
+  deleteEncryptedImage,
+} from './lib/imageStorage.js';
 import './index.css';
 
 function formatInlineStyles(str) {
@@ -125,9 +132,14 @@ function sanitizeHtml(html) {
       'p', 'br', 'h1', 'h2', 'h3', 'ul', 'ol', 'li',
       'strong', 'b', 'em', 'i', 'u', 's', 'del',
       'blockquote', 'hr', 'span', 'code', 'mark', 'div', 'a',
+      'figure', 'figcaption', 'img',
     ],
-    ALLOWED_ATTR: ['style', 'class', 'href', 'target', 'rel', 'title'],
-    ALLOWED_URI_REGEXP: /^(?:(?:https?|mailto|tel):|[^a-z]|[a-z+.-]+(?:[^a-z+.\-:]|$))/i,
+    ALLOWED_ATTR: [
+      'style', 'class', 'href', 'target', 'rel', 'title',
+      'src', 'alt', 'width', 'height', 'loading', 'decoding', 'contenteditable',
+      'data-ht-img', 'data-ht-mime',
+    ],
+    ALLOWED_URI_REGEXP: /^(?:(?:https?|mailto|tel):|data:image\/(?:webp|jpeg|png|gif);base64,|[^a-z]|[a-z+.-]+(?:[^a-z+.\-:]|$))/i,
     ALLOW_DATA_ATTR: false,
     FORCE_BODY: true,
   });
@@ -135,7 +147,7 @@ function sanitizeHtml(html) {
 
 function parseMarkdownToHtml(text) {
   if (!text) return '<p><br></p>';
-  if (/<(p|div|span|a|h[1-6]|ul|ol|li|br|strong|b|em|i|mark|u|blockquote|hr)\b[^>]*>/i.test(text)) {
+  if (/<(p|div|span|a|h[1-6]|ul|ol|li|br|strong|b|em|i|mark|u|blockquote|hr|figure|img)\b[^>]*>/i.test(text)) {
     return sanitizeHtml(text);
   }
 
@@ -252,6 +264,7 @@ function getDocDisplaySnippet(doc) {
     return 'Protected encrypted content';
   }
   const clean = doc.content
+    .replace(/<img\b[^>]*>/gi, '')
     .replace(/<[^>]*>/g, ' ')
     .replace(/[#*`_~>\-\[\]]/g, '')
     .replace(/\s+/g, ' ')
@@ -326,6 +339,15 @@ export default function App() {
   });
 
   const editorRef = useRef(null);
+  const fileInputRef = useRef(null);
+  const selectedImgElRef = useRef(null);
+  const imgToastTimerRef = useRef(null);
+  const imgResizeRef = useRef(null);
+  const imgDragRef = useRef(null);
+  const [selectedImgState, setSelectedImgState] = useState(null); // { rect, align, widthPct }
+  const [imgToast, setImgToast] = useState(null);
+  const [isEditorDragOver, setIsEditorDragOver] = useState(false);
+  const [dropLineStyle, setDropLineStyle] = useState(null); // { top, left, width }
   const syncTimeoutRef = useRef(null);
   const pendingDocRef = useRef(null);
   const lastSyncTimeRef = useRef(Date.now());
@@ -635,7 +657,7 @@ export default function App() {
         e.preventDefault();
         setIsFileManagerOpen(prev => !prev);
       }
-      if ((e.metaKey || e.ctrlKey) && (e.key === '\\' || e.key.toLowerCase() === 'b')) {
+      if ((e.metaKey || e.ctrlKey) && e.key === '/') {
         e.preventDefault();
         setSidebarOpen(prev => !prev);
       }
@@ -707,19 +729,432 @@ export default function App() {
     }
   }, [currentDocId]);
 
+  const showImgToast = (message, duration = 2600) => {
+    setImgToast(message);
+    if (imgToastTimerRef.current) clearTimeout(imgToastTimerRef.current);
+    if (duration > 0) {
+      imgToastTimerRef.current = setTimeout(() => setImgToast(null), duration);
+    }
+  };
+
+  const getFigureAlign = (fig) => {
+    if (!fig) return 'center';
+    if (fig.classList.contains('ht-align-left')) return 'left';
+    if (fig.classList.contains('ht-align-right')) return 'right';
+    if (fig.classList.contains('ht-align-float-left')) return 'float-left';
+    if (fig.classList.contains('ht-align-float-right')) return 'float-right';
+    return 'center';
+  };
+
+  const getFigureWidthPct = (fig) => {
+    if (!fig || !editorRef.current) return 75;
+    const inlineW = fig.style.width;
+    if (inlineW && inlineW.endsWith('%')) {
+      const parsed = parseFloat(inlineW);
+      if (!Number.isNaN(parsed)) return Math.round(Math.max(20, Math.min(100, parsed)));
+    }
+    const editorW = editorRef.current.clientWidth || 1;
+    return Math.round(Math.max(20, Math.min(100, (fig.getBoundingClientRect().width / editorW) * 100)));
+  };
+
+  const syncSelectedImageRect = () => {
+    const fig = selectedImgElRef.current;
+    if (!fig || !editorRef.current || !editorRef.current.contains(fig)) {
+      selectedImgElRef.current = null;
+      setSelectedImgState(null);
+      return;
+    }
+    const rect = fig.getBoundingClientRect();
+    setSelectedImgState({
+      rect: { top: rect.top, left: rect.left, right: rect.right, bottom: rect.bottom, width: rect.width, height: rect.height },
+      align: getFigureAlign(fig),
+      widthPct: getFigureWidthPct(fig),
+    });
+  };
+
+  const clearSelectedImage = () => {
+    if (selectedImgElRef.current) {
+      selectedImgElRef.current.classList.remove('ht-img-selected');
+      selectedImgElRef.current = null;
+    }
+    setSelectedImgState(null);
+  };
+
+  const selectImageFigure = (fig) => {
+    if (!fig) {
+      clearSelectedImage();
+      return;
+    }
+    if (selectedImgElRef.current && selectedImgElRef.current !== fig) {
+      selectedImgElRef.current.classList.remove('ht-img-selected');
+    }
+    selectedImgElRef.current = fig;
+    fig.classList.add('ht-img-selected');
+    syncSelectedImageRect();
+  };
+
   const handleEditorInput = () => {
     if (!editorRef.current) return;
+    // Strip transient selection ring and swap blob: URLs for placeholder pixels in saved HTML
+    const selectedFig = editorRef.current.querySelector('figure.ht-img-selected');
+    if (selectedFig) selectedFig.classList.remove('ht-img-selected');
+    const storedImgs = Array.from(editorRef.current.querySelectorAll('img[data-ht-img]'));
+    const savedSrcs = storedImgs.map((img) => {
+      const prev = img.getAttribute('src');
+      if (prev && prev.startsWith('blob:')) {
+        img.setAttribute('src', PLACEHOLDER_PIXEL);
+        return prev;
+      }
+      return null;
+    });
     const html = editorRef.current.innerHTML;
+    storedImgs.forEach((img, idx) => {
+      if (savedSrcs[idx]) img.setAttribute('src', savedSrcs[idx]);
+    });
+    if (selectedFig) selectedFig.classList.add('ht-img-selected');
     handleUpdateCurrentDoc({ content: html });
+    if (selectedImgElRef.current) {
+      syncSelectedImageRect();
+    }
     // Focus Mode: auto-collapse sidebar when user begins typing
     if (focusMode && sidebarOpen && window.innerWidth >= 768) {
       setSidebarOpen(false);
     }
   };
 
+  const insertCompressedImage = async (file) => {
+    if (!file || !editorRef.current) return;
+    showImgToast('Compressing image…', 0);
+    try {
+      const result = await compressImageForDocs(file);
+      const fig = document.createElement('figure');
+      fig.className = 'ht-img-figure ht-align-center';
+      fig.setAttribute('contenteditable', 'false');
+      const isPortrait = result.width && result.height && result.height > result.width * 1.15;
+      fig.style.width = isPortrait ? '55%' : '75%';
+
+      const img = document.createElement('img');
+      const uploaded = await uploadEncryptedImage(result.dataUrl, session?.user?.id, currentDocId);
+      if (uploaded) {
+        img.setAttribute('src', uploaded.objectUrl);
+        img.setAttribute('data-ht-img', uploaded.path);
+        img.setAttribute('data-ht-mime', uploaded.mime);
+      } else {
+        img.setAttribute('src', result.dataUrl);
+      }
+      img.setAttribute('alt', (file.name || 'Image').replace(/\.[^.]+$/, ''));
+      img.setAttribute('loading', 'lazy');
+      img.setAttribute('decoding', 'async');
+      if (result.width) img.setAttribute('width', String(result.width));
+      if (result.height) img.setAttribute('height', String(result.height));
+
+      const caption = document.createElement('figcaption');
+      caption.setAttribute('contenteditable', 'true');
+      fig.appendChild(img);
+      fig.appendChild(caption);
+
+      const trailingPara = document.createElement('p');
+      trailingPara.innerHTML = '<br>';
+
+      const editor = editorRef.current;
+      const sel = window.getSelection?.();
+      let inserted = false;
+      if (sel && sel.rangeCount > 0 && editor.contains(sel.anchorNode)) {
+        let block = sel.anchorNode;
+        while (block && block !== editor && block.parentNode !== editor) {
+          block = block.parentNode;
+        }
+        if (block && block.parentNode === editor) {
+          block.after(fig, trailingPara);
+          inserted = true;
+        }
+      }
+      if (!inserted) {
+        editor.appendChild(fig);
+        editor.appendChild(trailingPara);
+      }
+
+      handleEditorInput();
+      selectImageFigure(fig);
+
+      const finalBytes = uploaded ? uploaded.bytes : result.compressedBytes;
+      const savedMsg = uploaded
+        ? `Uploaded ${formatBytes(result.originalBytes)} → ${formatBytes(finalBytes)} (${result.format}, E2EE)`
+        : result.skipped
+          ? `Added ${formatBytes(finalBytes)} ${result.format}`
+          : `Compressed ${formatBytes(result.originalBytes)} → ${formatBytes(finalBytes)} (${result.format})`;
+      showImgToast(savedMsg, 2800);
+    } catch (err) {
+      showImgToast(err?.message || 'Could not insert image.', 3200);
+    }
+  };
+
+  const handleImageFileChange = async (e) => {
+    const files = Array.from(e.target.files || []).filter(f => f.type?.startsWith('image/'));
+    e.target.value = '';
+    for (const file of files) {
+      await insertCompressedImage(file);
+    }
+  };
+
+  const handleImageAlign = (align) => {
+    const fig = selectedImgElRef.current;
+    if (!fig) return;
+    fig.classList.remove(
+      'ht-align-left',
+      'ht-align-center',
+      'ht-align-right',
+      'ht-align-float-left',
+      'ht-align-float-right'
+    );
+    fig.classList.add(`ht-align-${align}`);
+    // Keep floated images at a comfortable readable width so text wraps cleanly
+    if ((align === 'float-left' || align === 'float-right') && getFigureWidthPct(fig) > 55) {
+      fig.style.width = '42%';
+    }
+    handleEditorInput();
+    requestAnimationFrame(syncSelectedImageRect);
+  };
+
+  const handleImageWidthPreset = (pct) => {
+    const fig = selectedImgElRef.current;
+    if (!fig) return;
+    fig.style.width = `${pct}%`;
+    handleEditorInput();
+    requestAnimationFrame(syncSelectedImageRect);
+  };
+
+  const handleImageMove = (direction) => {
+    const fig = selectedImgElRef.current;
+    const editor = editorRef.current;
+    if (!fig || !editor || fig.parentNode !== editor) return;
+    if (direction === 'up') {
+      let prev = fig.previousElementSibling;
+      while (prev && prev.tagName === 'P' && !prev.textContent.trim() && !prev.querySelector('img')) {
+        prev = prev.previousElementSibling;
+      }
+      if (prev) editor.insertBefore(fig, prev);
+    } else {
+      let next = fig.nextElementSibling;
+      while (next && next.tagName === 'P' && !next.textContent.trim() && !next.querySelector('img')) {
+        next = next.nextElementSibling;
+      }
+      if (next) next.after(fig);
+    }
+    handleEditorInput();
+    fig.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    requestAnimationFrame(syncSelectedImageRect);
+  };
+
+  const handleImageDelete = () => {
+    const fig = selectedImgElRef.current;
+    if (!fig) return;
+    const storedPath = fig.querySelector('img[data-ht-img]')?.getAttribute('data-ht-img');
+    clearSelectedImage();
+    fig.remove();
+    handleEditorInput();
+    if (storedPath) {
+      deleteEncryptedImage(storedPath);
+    }
+  };
+
+  const handleStartImageResize = (e) => {
+    const fig = selectedImgElRef.current;
+    const editor = editorRef.current;
+    if (!fig || !editor) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const startX = e.clientX;
+    const startWidth = fig.getBoundingClientRect().width;
+    const editorWidth = editor.clientWidth || 1;
+    imgResizeRef.current = { fig, startX, startWidth, editorWidth };
+
+    const onMove = (ev) => {
+      const state = imgResizeRef.current;
+      if (!state) return;
+      const dx = ev.clientX - state.startX;
+      const align = getFigureAlign(state.fig);
+      const deltaFactor = align === 'center' ? 2 : align === 'right' || align === 'float-right' ? -1 : 1;
+      const newWidth = state.startWidth + dx * deltaFactor;
+      const pct = Math.round(Math.max(20, Math.min(100, (newWidth / state.editorWidth) * 100)));
+      state.fig.style.width = `${pct}%`;
+      syncSelectedImageRect();
+    };
+
+    const onUp = () => {
+      imgResizeRef.current = null;
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      handleEditorInput();
+    };
+
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+  };
+
+  const handleEditorDragOver = (e) => {
+    if (e.dataTransfer?.types?.includes('Files')) {
+      e.preventDefault();
+      e.dataTransfer.dropEffect = 'copy';
+      if (!isEditorDragOver) setIsEditorDragOver(true);
+    }
+  };
+
+  const handleEditorDragLeave = (e) => {
+    if (!e.currentTarget.contains(e.relatedTarget)) {
+      setIsEditorDragOver(false);
+    }
+  };
+
+  const handleEditorDrop = async (e) => {
+    setIsEditorDragOver(false);
+    const files = Array.from(e.dataTransfer?.files || []).filter(f => f.type?.startsWith('image/'));
+    if (files.length === 0) return;
+    e.preventDefault();
+    for (const file of files) {
+      await insertCompressedImage(file);
+    }
+  };
+
+  const handleEditorPointerDown = (e) => {
+    const fig = e.target?.closest?.('figure.ht-img-figure');
+    if (!fig || !editorRef.current?.contains(fig)) return;
+    if (e.target.closest('figcaption')) return; // Allow typing inside caption
+    if (e.button !== 0) return;
+
+    selectImageFigure(fig);
+    const editor = editorRef.current;
+    const startY = e.clientY;
+    let dragging = false;
+    let dropTarget = null;
+    let placeAfter = false;
+
+    const onMove = (ev) => {
+      if (!dragging && Math.abs(ev.clientY - startY) < 6) return;
+      dragging = true;
+      imgDragRef.current = true;
+      const children = Array.from(editor.children).filter(el => el !== fig);
+      if (children.length === 0) return;
+
+      let chosen = children[children.length - 1];
+      let after = true;
+      for (const child of children) {
+        const rect = child.getBoundingClientRect();
+        const mid = rect.top + rect.height / 2;
+        if (ev.clientY < mid) {
+          chosen = child;
+          after = false;
+          break;
+        }
+      }
+      dropTarget = chosen;
+      placeAfter = after;
+      const r = chosen.getBoundingClientRect();
+      const editorRect = editor.getBoundingClientRect();
+      setDropLineStyle({
+        top: after ? r.bottom : r.top,
+        left: editorRect.left,
+        width: editorRect.width,
+      });
+    };
+
+    const onUp = () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      setDropLineStyle(null);
+      if (dragging && dropTarget && dropTarget !== fig) {
+        if (placeAfter) dropTarget.after(fig);
+        else dropTarget.before(fig);
+        handleEditorInput();
+        requestAnimationFrame(syncSelectedImageRect);
+      }
+      imgDragRef.current = false;
+    };
+
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+  };
+
+  // Keep floating image toolbar anchored during scroll/resize and clear on Escape/outside click
+  useEffect(() => {
+    if (!selectedImgState) return;
+    const scrollEl = document.querySelector('.docs-canvas-scroll');
+    const onSync = () => syncSelectedImageRect();
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape') {
+        clearSelectedImage();
+      } else if (
+        (e.key === 'Delete' || e.key === 'Backspace') &&
+        document.activeElement?.tagName !== 'FIGCAPTION' &&
+        document.activeElement?.tagName !== 'INPUT' &&
+        document.activeElement?.tagName !== 'TEXTAREA' &&
+        selectedImgElRef.current
+      ) {
+        const sel = window.getSelection?.();
+        if (!sel || sel.isCollapsed) {
+          e.preventDefault();
+          handleImageDelete();
+        }
+      }
+    };
+    const onDocClick = (e) => {
+      if (
+        e.target.closest?.('.ht-img-toolbar') ||
+        e.target.closest?.('.ht-img-resize-handle') ||
+        e.target.closest?.('figure.ht-img-figure')
+      ) {
+        return;
+      }
+      clearSelectedImage();
+    };
+    scrollEl?.addEventListener('scroll', onSync, { passive: true });
+    window.addEventListener('resize', onSync, { passive: true });
+    window.addEventListener('keydown', onKeyDown);
+    document.addEventListener('pointerdown', onDocClick);
+    return () => {
+      scrollEl?.removeEventListener('scroll', onSync);
+      window.removeEventListener('resize', onSync);
+      window.removeEventListener('keydown', onKeyDown);
+      document.removeEventListener('pointerdown', onDocClick);
+    };
+  }, [selectedImgState !== null]);
+
+  // Clear image selection & hydrate E2EE Supabase Storage images when switching docs
+  useEffect(() => {
+    clearSelectedImage();
+    const userId = session?.user?.id;
+    const editor = editorRef.current;
+    if (!userId || !editor) return;
+    let cancelled = false;
+    const imgs = editor.querySelectorAll('img[data-ht-img]');
+    imgs.forEach(async (img) => {
+      const path = img.getAttribute('data-ht-img');
+      const mime = img.getAttribute('data-ht-mime') || 'image/webp';
+      const url = await resolveEncryptedImageUrl(path, mime, userId);
+      if (!cancelled && url && editor.contains(img)) {
+        img.setAttribute('src', url);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [currentDocId, session?.user?.id]);
+
   const handleEditorPaste = (e) => {
     const clipboardData = e.clipboardData || window.clipboardData;
     if (!clipboardData) return;
+
+    // 0. Pasting an image from clipboard (screenshots, copy image, etc.) -> smart compress
+    const items = Array.from(clipboardData.items || []);
+    const imageItem = items.find(item => item.type?.startsWith('image/'));
+    if (imageItem) {
+      const file = imageItem.getAsFile?.();
+      if (file) {
+        e.preventDefault();
+        insertCompressedImage(file);
+        return;
+      }
+    }
 
     const htmlData = clipboardData.getData('text/html');
     const plainText = clipboardData.getData('text/plain');
@@ -1420,7 +1855,7 @@ export default function App() {
           onMouseEnter={() => {
             if (focusMode) setSidebarOpen(true);
           }}
-          title="Expand sidebar (⌘B / ⌘\)"
+          title="Expand sidebar (Ctrl+/ / ⌘/)"
         >
           <div className="ht-sidebar-edge-hint" />
         </div>
@@ -1883,7 +2318,7 @@ export default function App() {
             {!sidebarOpen && (
               <button
                 onClick={() => setSidebarOpen(true)}
-                title="Show sidebar (⌘B / ⌘\)"
+                title="Show sidebar (Ctrl+/ / ⌘/)"
                 style={{
                   background: 'none',
                   border: '1px solid var(--ht-border-card)',
@@ -2006,7 +2441,7 @@ export default function App() {
                   setSidebarOpen(false);
                 }
               }}
-              title={focusMode ? "Focus Mode active (Sidebar auto-collapses when typing · ⌘B / ⌘\\)" : "Enable Focus Mode (Auto-collapse sidebar while writing · ⌘B / ⌘\\)"}
+              title={focusMode ? "Focus Mode active (Sidebar auto-collapses when typing · Ctrl+/ / ⌘/)" : "Enable Focus Mode (Auto-collapse sidebar while writing · Ctrl+/ / ⌘/)"}
               style={{
                 display: 'flex',
                 alignItems: 'center',
@@ -2181,7 +2616,16 @@ export default function App() {
           onApplyHighlight={handleApplyHighlight}
           onApplyFontSize={handleApplyFontSize}
           onApplyBlock={handleApplyBlock}
+          onInsertImage={() => fileInputRef.current?.click()}
           currentBlock={currentBlock}
+        />
+        <input
+          ref={fileInputRef}
+          type="file"
+          accept="image/*"
+          multiple
+          onChange={handleImageFileChange}
+          style={{ display: 'none' }}
         />
 
         {/* Writing Canvas Container */}
@@ -2335,8 +2779,12 @@ export default function App() {
               onInput={handleEditorInput}
               onPaste={handleEditorPaste}
               onClick={handleEditorClick}
+              onPointerDown={handleEditorPointerDown}
+              onDragOver={handleEditorDragOver}
+              onDragLeave={handleEditorDragLeave}
+              onDrop={handleEditorDrop}
               data-placeholder="Start typing your notes, ideas, or study summary..."
-              className={`note-editor ${fontClass}`}
+              className={`note-editor ${fontClass}${isEditorDragOver ? ' ht-editor-dragover' : ''}`}
               style={{
                 width: '100%',
                 minHeight: '75vh',
@@ -2346,6 +2794,80 @@ export default function App() {
                 paddingTop: '8px'
               }}
             />
+
+            {/* Floating Image Layout Toolbar & Corner Resize Handle */}
+            {selectedImgState && (() => {
+              const { rect, align, widthPct } = selectedImgState;
+              const toolbarTop = rect.top > 56 ? rect.top - 44 : Math.min(window.innerHeight - 48, rect.bottom + 10);
+              const toolbarLeft = Math.max(12, Math.min(window.innerWidth - 360, rect.left + rect.width / 2 - 175));
+              return (
+                <>
+                  <div
+                    className="ht-img-toolbar no-print"
+                    style={{ top: `${toolbarTop}px`, left: `${toolbarLeft}px` }}
+                    onMouseDown={e => e.preventDefault()}
+                  >
+                    {[
+                      { id: 'left', label: 'L', title: 'Align left' },
+                      { id: 'center', label: 'C', title: 'Center' },
+                      { id: 'right', label: 'R', title: 'Align right' },
+                      { id: 'float-left', label: '◧', title: 'Wrap text right' },
+                      { id: 'float-right', label: '◨', title: 'Wrap text left' },
+                    ].map(opt => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        className={`ht-img-tb-btn${align === opt.id ? ' active' : ''}`}
+                        title={opt.title}
+                        onClick={() => handleImageAlign(opt.id)}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                    <div className="ht-img-tb-sep" />
+                    {[35, 60, 85, 100].map(pct => (
+                      <button
+                        key={pct}
+                        type="button"
+                        className={`ht-img-tb-btn${Math.abs(widthPct - pct) <= 4 ? ' active' : ''}`}
+                        title={`Set width to ${pct}%`}
+                        onClick={() => handleImageWidthPreset(pct)}
+                      >
+                        {pct === 100 ? 'Full' : `${pct}%`}
+                      </button>
+                    ))}
+                    <div className="ht-img-tb-sep" />
+                    <button type="button" className="ht-img-tb-btn" title="Move up" onClick={() => handleImageMove('up')}>↑</button>
+                    <button type="button" className="ht-img-tb-btn" title="Move down" onClick={() => handleImageMove('down')}>↓</button>
+                    <button type="button" className="ht-img-tb-btn danger" title="Remove image" onClick={handleImageDelete}>✕</button>
+                  </div>
+                  <div
+                    className="ht-img-resize-handle no-print"
+                    style={{ top: `${rect.bottom}px`, left: `${rect.right}px` }}
+                    title={`Drag to resize (${widthPct}%)`}
+                    onPointerDown={handleStartImageResize}
+                  />
+                </>
+              );
+            })()}
+
+            {dropLineStyle && (
+              <div
+                className="ht-img-drop-line no-print"
+                style={{
+                  top: `${dropLineStyle.top}px`,
+                  left: `${dropLineStyle.left}px`,
+                  width: `${dropLineStyle.width}px`,
+                }}
+              />
+            )}
+
+            {imgToast && (
+              <div className="ht-img-toast no-print">
+                <span style={{ width: '7px', height: '7px', borderRadius: '50%', background: '#3b82f6' }} />
+                <span>{imgToast}</span>
+              </div>
+            )}
           </div>
         </div>
 
